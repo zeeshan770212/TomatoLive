@@ -54,13 +54,22 @@ services:
 
   api:
     <<: *app
-    environment: { SERVICE_NAME: api }
+    environment:
+      SERVICE_NAME: api
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
     ports: ["${APP_PORT:-8000}:8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
       interval: 5s
       timeout: 4s
       retries: 10
+
+  # A local inbox for development: shows every email at http://localhost:8025, delivers none.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
 
   worker:
     <<: *app

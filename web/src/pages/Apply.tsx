@@ -1,0 +1,164 @@
+import { useState } from "react";
+import { api, type Me, type Point, usePoll } from "../api";
+import { LiveMap } from "../LiveMap";
+import { Form } from "../ui";
+
+type Application = {
+  name: string;
+  address: string;
+  licence_number: string | null;
+  tax_number: string | null;
+  vehicle_type: string | null;
+  vehicle_number: string | null;
+} & Point;
+
+/** The way from a confirmed email to an approved business. */
+export function Apply({ me, onSent }: { me: Me; onSent: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const status = me.approval_status;
+  const step = status === null ? 1 : status === "PENDING" && !editing ? 2 : 1;
+  const kitchen = me.role === "RESTAURANT";
+  const steps = ["Email confirmed", kitchen ? "Restaurant details" : "Vehicle details", "We check them", kitchen ? "Start selling" : "Start riding"];
+  return (
+    <main className="apply">
+      <ol className="path">
+        {steps.map((s, n) => (
+          <li key={s} className={n < step ? "done" : ""} aria-current={n === step ? "step" : undefined}>
+            {s}
+          </li>
+        ))}
+      </ol>
+      {status === "REJECTED" && (
+        <div className="notice">
+          <strong>We need you to change something</strong>
+          <p>{me.review_note}</p>
+        </div>
+      )}
+      {step === 2 ? (
+        <>
+          <h1>We're checking your details</h1>
+          <p>
+            We'll email {me.email} as soon as it's done, and this page will open by itself.
+            {kitchen && " You can prepare your menu in the meantime."}
+          </p>
+          <button className="secondary" onClick={() => setEditing(true)}>
+            Correct my details
+          </button>
+        </>
+      ) : (
+        <Details
+          me={me}
+          exists={status !== null}
+          onSent={async () => {
+            await onSent();
+            setEditing(false);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+function Details({ me, exists, onSent }: { me: Me; exists: boolean; onSent: () => Promise<void> }) {
+  const kitchen = me.role === "RESTAURANT";
+  const path = kitchen ? "/restaurant/application" : "/rider/application";
+  const before = usePoll<Application>(me.role, exists ? path : null).data;
+  if (exists && !before) return null;
+  return kitchen ? (
+    <RestaurantDetails before={before} path={path} onSent={onSent} />
+  ) : (
+    <RiderDetails before={before} path={path} onSent={onSent} />
+  );
+}
+
+type FormProps = { before: Application | null; path: string; onSent: () => Promise<void> };
+
+function RestaurantDetails({ before, path, onSent }: FormProps) {
+  const [place, setPlace] = useState<Point | null>(before);
+  return (
+    <>
+      <h1>Tell us about your restaurant</h1>
+      <Form
+        submit="Send for approval"
+        run={async (v) => {
+          if (!place) throw new Error("Tap the map to show where riders should collect.");
+          const body = { ...v, tax_number: v.tax_number || null, lat: place.lat, lng: place.lng };
+          await api("RESTAURANT", path, { method: "PUT", body });
+          await onSent();
+        }}
+      >
+        <label>
+          Restaurant name
+          <input name="name" defaultValue={before?.name} maxLength={200} required />
+        </label>
+        <label>
+          Address
+          <input name="address" defaultValue={before?.address} maxLength={500} required />
+        </label>
+        <div className="picker">
+          <LiveMap
+            label="Restaurant location"
+            pins={place ? [{ id: "me", kind: "restaurant", lat: place.lat, lng: place.lng }] : []}
+            fitKey="once"
+            onPick={setPlace}
+          />
+          <small>Tap the map where riders should collect.</small>
+        </div>
+        <label>
+          FSSAI licence number
+          <input name="licence_number" inputMode="numeric" defaultValue={before?.licence_number ?? ""} maxLength={40} required />
+          <small>14 digits, on your food licence</small>
+        </label>
+        <label>
+          GSTIN, if you have one
+          <input name="tax_number" defaultValue={before?.tax_number ?? ""} maxLength={40} />
+        </label>
+      </Form>
+    </>
+  );
+}
+
+const VEHICLES = [
+  ["SCOOTER", "Scooter"],
+  ["MOTORCYCLE", "Motorcycle"],
+  ["ELECTRIC", "Electric scooter"],
+  ["BICYCLE", "Bicycle"],
+] as const;
+
+function RiderDetails({ before, path, onSent }: FormProps) {
+  const [vehicle, setVehicle] = useState(before?.vehicle_type ?? "SCOOTER");
+  return (
+    <>
+      <h1>What do you ride?</h1>
+      <Form
+        submit="Send for approval"
+        run={async (v) => {
+          await api("RIDER", path, { method: "PUT", body: { ...v, vehicle_type: vehicle } });
+          await onSent();
+        }}
+      >
+        <fieldset className="choices">
+          <legend>Vehicle</legend>
+          {VEHICLES.map(([value, label]) => (
+            <label key={value}>
+              <input type="radio" name="vehicle_type" value={value} checked={vehicle === value} onChange={() => setVehicle(value)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {vehicle !== "BICYCLE" && (
+          <>
+            <label>
+              Vehicle number
+              <input name="vehicle_number" placeholder="TS09AB1234" defaultValue={before?.vehicle_number ?? ""} maxLength={40} required />
+            </label>
+            <label>
+              Driving licence number
+              <input name="licence_number" placeholder="TS0920150001234" defaultValue={before?.licence_number ?? ""} maxLength={40} required />
+            </label>
+          </>
+        )}
+      </Form>
+    </>
+  );
+}

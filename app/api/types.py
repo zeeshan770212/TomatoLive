@@ -56,6 +56,7 @@ _MEANINGS = {
     409: "Conflicts with the current state",
     413: "Body is too large",
     422: "Invalid request data",
+    429: "Too many requests; see `Retry-After`",
     503: "A required service is unavailable; retry",
 }
 

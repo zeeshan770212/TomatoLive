@@ -76,12 +76,20 @@ def create_actors(body: EvalActorsRequest) -> EvalActorsResponse:
             "user_id": owner["id"],
             "name": f"Test Restaurant {number}",
             "address_text": "Evaluation address",
+            "approval_status": "APPROVED",
+            "is_active": True,
             **dict(zip(("latitude", "longitude"), _nearby(body.near), strict=True)),
         }
         for number, owner in enumerate(owners, start=1)
     ]
     riders = [
-        {"id": uuid.uuid4(), "user_id": user["id"], "capacity": body.rider_capacity}
+        {
+            "id": uuid.uuid4(),
+            "user_id": user["id"],
+            "capacity": body.rider_capacity,
+            "approval_status": "APPROVED",
+            "is_enabled": True,
+        }
         for user in rider_users
     ]
     menu = [

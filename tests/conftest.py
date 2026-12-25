@@ -16,6 +16,8 @@ os.environ.update(
     PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test",
     ENABLE_EVAL_ENDPOINTS="true",
     AI_PROVIDER="mock",
+    # Hundreds of requests come from one address; tests of the limits switch them on.
+    RATE_LIMIT_ENABLED="false",
 )
 
 from app.config import Settings  # noqa: E402

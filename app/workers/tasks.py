@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
 from app.infrastructure.redis import WORKER_HEARTBEAT, get_redis
+from app.modules.auth.cleanup import remove_stale
 from app.modules.dispatch.engine import dispatch
 from app.modules.dispatch.recovery import expire_offers, find_violations, resume_searches
 from app.modules.locations.store import remove_offline
@@ -46,6 +47,11 @@ def publish_outbox() -> None:
 @celery_app.task(name="locations.sweep")
 def sweep_locations() -> None:
     remove_offline()
+
+
+@celery_app.task(name="auth.cleanup")
+def clean_up_sign_ins() -> None:
+    remove_stale()
 
 
 @celery_app.task(name="dispatch.order", **RETRY)

@@ -19,6 +19,8 @@ This folder contains the primary design documents, the cross-document consistenc
 | 07 | [07-deployment-testing-and-operations.md](07-deployment-testing-and-operations.md) | Docker deployment, configuration, migrations, CI, simulator, observability, and runbooks |
 | 08 | [08-architecture-consistency-review.md](08-architecture-consistency-review.md) | Cross-document decisions, reconciled inconsistencies, and open assumptions |
 | 09 | [09-implementation-plan-and-backlog.md](09-implementation-plan-and-backlog.md) | Design freeze, implementation phases, 49 tasks, dependencies, acceptance criteria, test gates, and definition of done |
+| 10 | [10-product-plan.md](10-product-plan.md) | Proposed plan for growing the assignment into a full product: gaps, features by role, security, targets, and phases |
+| 11 | [11-accounts-and-roles.md](11-accounts-and-roles.md) | Separate sign-in, approval, sessions, staff levels, and limits for customers, restaurants, riders, and staff |
 
 ## Design status
 
@@ -32,4 +34,4 @@ When implementation reveals that a design decision must change, update the ownin
 
 ## Implementation status
 
-Document 09 is a plan, not implementation evidence. Tasks are complete only when the code, tests, and acceptance evidence described by the task exist. Phases A to E (foundation, identity, orders, payments, background events, rider locations, dispatch, the customer stream with ETA, and AI support) and the web apps are implemented; [Document 09, Section 6](09-implementation-plan-and-backlog.md) records the evidence. See the repository [README](../README.md) for how to run it.
+Document 09 is a plan, not implementation evidence. Tasks are complete only when the code, tests, and acceptance evidence described by the task exist. Phases A to E (foundation, identity, orders, payments, background events, rider locations, dispatch, the customer stream with ETA, and AI support), the web apps, and the accounts of Document 11 are implemented; [Document 09, Section 6](09-implementation-plan-and-backlog.md) records the evidence. See the repository [README](../README.md) for how to run it.

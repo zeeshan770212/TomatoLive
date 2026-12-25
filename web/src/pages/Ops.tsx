@@ -1,7 +1,10 @@
 import { useState } from "react";
-import { api, type Order, type Overview, type Status, usePoll } from "../api";
+import { NavLink, Route, Routes } from "react-router";
+import { api, type Me, type Order, type Overview, type Status, usePoll, words } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
 import { Bar, clock, LABEL, Pill, Problem, rupees, shortId, since, useNow } from "../ui";
+import { Account } from "./Account";
+import { Approvals, Audit, Customers, Team } from "./StaffTools";
 
 type Delay = {
   delay_reason: string;
@@ -10,9 +13,36 @@ type Delay = {
   evidence: Record<string, string | number>;
 };
 const FLOW: Status[] = ["PLACED", "ACCEPTED", "READY", "PICKED_UP"];
-const words = (code: string) => code.toLowerCase().replaceAll("_", " ");
 
 export function Ops() {
+  const me = usePoll<Me>("ADMIN", "/auth/me").data;
+  const level = me?.staff_role;
+  const boss = level === "SUPER_ADMIN";
+  const acts = boss || level === "OPERATIONS";
+  return (
+    <div className="page">
+      <Bar role="ADMIN">
+        <NavLink to="/ops" end>
+          Live
+        </NavLink>
+        <NavLink to="/ops/approvals">Approvals</NavLink>
+        <NavLink to="/ops/customers">Customers</NavLink>
+        {boss && <NavLink to="/ops/team">Team</NavLink>}
+        {boss && <NavLink to="/ops/audit">Audit</NavLink>}
+      </Bar>
+      <Routes>
+        <Route index element={<City />} />
+        <Route path="approvals" element={<Approvals acts={acts} />} />
+        <Route path="customers" element={<Customers acts={acts} />} />
+        <Route path="team" element={me && boss && <Team me={me.id} />} />
+        <Route path="audit" element={boss && <Audit />} />
+        <Route path="account" element={<Account role="ADMIN" />} />
+      </Routes>
+    </div>
+  );
+}
+
+function City() {
   const { data, error } = usePoll<Overview>("ADMIN", "/operations/overview", 2500);
   const [picked, setPicked] = useState<string | null>(null);
   const now = useNow();
@@ -38,10 +68,6 @@ export function Ops() {
   const unique = [...new Map(pins.map((p) => [p.id, p])).values()];
 
   return (
-    <div className="page">
-      <Bar role="ADMIN">
-        <strong>City operations</strong>
-      </Bar>
       <main className="ops">
         <Problem>{error}</Problem>
         <dl className="figures">
@@ -95,7 +121,6 @@ export function Ops() {
           {chosen && <Detail key={chosen.id} order={chosen} />}
         </section>
       </main>
-    </div>
   );
 }
 
@@ -115,7 +140,7 @@ function Detail({ order }: { order: Order }) {
       </h2>
       <p>
         {rupees(order.total)}, payment {words(order.payment_status)},{" "}
-        {order.rider_id ? `rider ${shortId(order.rider_id)}` : "no rider yet"}
+        {order.rider_id ? `rider ${order.rider_name ?? shortId(order.rider_id)}` : "no rider yet"}
       </p>
       <p>{times.flatMap(([label, t]) => (t ? [`${label} ${clock(t)}`] : [])).join(", ")}</p>
       <button

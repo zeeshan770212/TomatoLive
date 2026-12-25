@@ -5,8 +5,9 @@ customers, restaurants, riders, and operations.
 
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
 idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
-and AI support all work. The simulator and rate limiting are not built yet. The plan is in
-[Document 09](docs/09-implementation-plan-and-backlog.md).
+AI support, and separate accounts for customers, restaurants, riders, and staff all work. The
+simulator is not built yet. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
+and [Document 10](docs/10-product-plan.md).
 
 ## Run it
 
@@ -20,6 +21,7 @@ docker compose up --build --wait
 | URL | Purpose |
 |---|---|
 | <http://localhost:8000> | The web apps |
+| <http://localhost:8025> | Every email the app sends; nothing leaves your computer |
 | <http://localhost:8000/docs> | OpenAPI documentation |
 | <http://localhost:8000/health/live> | The process is running |
 | <http://localhost:8000/health/ready> | PostgreSQL and Redis are reachable |
@@ -28,6 +30,27 @@ docker compose up --build --wait
 One image runs four processes: `api`, `worker`, `scheduler`, and a one-shot `migrate` that
 finishes before the others start. PostgreSQL and Redis are not published to the host.
 
+## Accounts
+
+| Who | Page | How they get in | Before they can work |
+|---|---|---|---|
+| Customer | `/customer` | A 6-digit code by email, no password | Nothing |
+| Restaurant | `/restaurant` | Email and password | Confirm the email, send food licence details, be approved |
+| Rider | `/rider` | Email and password, one phone at a time | Confirm the email, send vehicle details, be approved |
+| Staff | `/ops` | Password, then an authenticator app | Be invited by a super admin |
+
+Codes arrive in the local inbox at <http://localhost:8025>. Create the first super admin, then sign
+in at `/ops` to link an authenticator app and approve applications:
+
+```bash
+docker compose exec api python -m app.modules.auth.create_admin admin@example.com
+```
+
+Support staff can look, operations staff can also approve, suspend, and block, and super admins also
+manage the team and read the audit log. Details are in
+[Document 11](docs/11-accounts-and-roles.md). To send real email, set `EMAIL_PROVIDER=smtp` and the
+`SMTP_` settings in `.env`.
+
 ## The web apps
 
 | Page | For |
@@ -35,11 +58,12 @@ finishes before the others start. PostgreSQL and Redis are not published to the 
 | `/customer` | Browse, order, pay, follow the rider on a map, ask AI support |
 | `/restaurant` | Accept orders, mark food ready, edit the menu |
 | `/rider` | Go online, accept offers, pick up and deliver |
-| `/ops` | See every online rider and active order, and why one is late (admins only) |
+| `/ops` | See every rider and order and why one is late; approvals, customers, team, audit log |
 | `/demo` | All four side by side, signed in for you |
 
-`/demo` and the "Continue with a demo account" buttons need `ENABLE_DEMO=true` in `.env`. They give
-anyone who opens the page an account, including an admin one, so never use them with real customers.
+`/demo` and the "Look around with a demo account" buttons need `ENABLE_DEMO=true` in `.env`. They give
+anyone who opens the page an account, including a staff one that can see customers and approve
+applications, so never use them with real customers.
 
 In `/demo`: put the rider online, order something, pay, then accept it and mark it ready in the
 kitchen. The rider app simulates its movement by default. Under "Ride settings" it can use the
@@ -87,13 +111,6 @@ curl -s $API/api/orders/$ORDER_ID/status -H "$RIDER" -H "$JSON" -d '{"status":"D
 ```
 
 Riders go offline 60 seconds after their last ping, so run it in one go.
-
-Customers, restaurants, and riders can register in the web apps or at `/api/auth/register`. To create
-an admin:
-
-```bash
-docker compose exec api python -m app.modules.auth.create_admin admin@example.com
-```
 
 ## Track an order live
 
@@ -215,7 +232,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `demo`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `demo`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `web/` | The web apps: React and TypeScript, built into the image and served by the API |

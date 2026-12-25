@@ -188,6 +188,7 @@ migrations/versions/
   0007_events_and_outbox.py
   0008_operations_support.py
   0009_constraint_and_index_review.py
+  0010_accounts_and_approvals.py
 ```
 
 Actual Alembic revision identifiers can differ from filename prefixes if the repository convention requires it, but the migration dependency order and resulting schema must match Document 02.

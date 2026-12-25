@@ -1,8 +1,8 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router";
 import {
+  type Address,
   api,
-  CITY,
   type MenuItem,
   type Order,
   type Point,
@@ -12,109 +12,192 @@ import {
   useTracking,
 } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { Action, Bar, clock, colourOf, Pill, Plate, Problem, rupees } from "../ui";
+import { Account } from "./Account";
+import { Action, Bar, clock, colourOf, Form, Pill, Plate, Problem, rupees } from "../ui";
 
-type Address = Point & { address: string };
-const ADDRESS = "tomato-live:address";
-const savedAddress = (): Address | null => JSON.parse(localStorage.getItem(ADDRESS) ?? "null");
+// Which saved address to deliver to; the addresses themselves belong to the account.
+const CHOSEN = "tomato-live:address-id";
 
 export function Customer() {
-  const [address, setAddress] = useState(savedAddress);
-  const [editing, setEditing] = useState(false);
-  const save = (next: Address) => {
-    localStorage.setItem(ADDRESS, JSON.stringify(next));
-    setAddress(next);
-    setEditing(false);
+  const saved = usePoll<{ addresses: Address[] }>("CUSTOMER", "/customer/addresses");
+  const [chosen, setChosen] = useState(() => localStorage.getItem(CHOSEN));
+  const [picking, setPicking] = useState(false);
+  const addresses = saved.data?.addresses ?? [];
+  const address = addresses.find((a) => a.id === chosen) ?? addresses[0] ?? null;
+  const choose = (id: string) => {
+    localStorage.setItem(CHOSEN, id);
+    setChosen(id);
+    setPicking(false);
   };
   return (
     <div className="page">
       <Bar role="CUSTOMER">
-        <button className="quiet place" onClick={() => setEditing(true)}>
-          {address ? address.address : "Set delivery address"}
+        <button className="quiet place" onClick={() => setPicking(true)}>
+          {address ? `${address.label}: ${address.address}` : "Set delivery address"}
         </button>
         <Link to="/customer/orders">Your orders</Link>
       </Bar>
-      {editing && <AddressForm start={address} onSave={save} onClose={() => setEditing(false)} />}
+      {picking && (
+        <Dialog onClose={() => setPicking(false)}>
+          {addresses.length > 0 && (
+            <>
+              <h2>Deliver to</h2>
+              <ul className="places">
+                {addresses.map((a) => (
+                  <li key={a.id}>
+                    <button onClick={() => choose(a.id)} aria-current={a.id === address?.id}>
+                      <strong>{a.label}</strong>
+                      <span>{a.address}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <AddressForm
+            start={null}
+            onSaved={async (a) => {
+              await saved.reload();
+              choose(a.id);
+            }}
+          />
+        </Dialog>
+      )}
       <Routes>
         <Route index element={<Browse />} />
         <Route
           path="r/:id"
-          element={<MenuPage address={address} askAddress={() => setEditing(true)} />}
+          element={<MenuPage address={address} askAddress={() => setPicking(true)} />}
         />
         <Route path="orders" element={<History />} />
         <Route path="o/:id" element={<Follow />} />
+        <Route
+          path="account"
+          element={
+            <Account role="CUSTOMER">
+              <Addresses list={addresses} reload={saved.reload} />
+            </Account>
+          }
+        />
       </Routes>
     </div>
   );
 }
 
-function AddressForm({
-  start,
-  onSave,
-  onClose,
-}: {
-  start: Address | null;
-  onSave: (a: Address) => void;
-  onClose: () => void;
-}) {
-  const [point, setPoint] = useState<Point>(start ?? { lat: CITY.lat + 0.006, lng: CITY.lng + 0.007 });
-  const [fit, setFit] = useState(0);
-  const [note, setNote] = useState("");
+function Dialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => dialog.current?.showModal(), []);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    onSave({ ...point, address: String(new FormData(e.currentTarget).get("address")).trim() });
-  };
   return (
     <dialog ref={dialog} onClose={onClose} className="address">
-      <form onSubmit={submit}>
-        <h2>Where should we bring it?</h2>
-        <LiveMap
-          label="Delivery location"
-          pins={[{ id: "home", kind: "home", lat: point.lat, lng: point.lng }]}
-          fitKey={String(fit)}
-          onPick={setPoint}
-        />
-        <p>
-          Tap the map to move the pin.{" "}
-          <button
-            type="button"
-            className="link"
-            onClick={() =>
-              navigator.geolocation.getCurrentPosition(
-                (p) => {
-                  setPoint({ lat: p.coords.latitude, lng: p.coords.longitude });
-                  setFit(fit + 1);
-                  setNote("");
-                },
-                () => setNote("Your location isn't available. Place the pin by hand."),
-              )
-            }
-          >
-            Use my location
-          </button>
-        </p>
-        <Problem>{note}</Problem>
-        <label>
-          Address
-          <input
-            name="address"
-            defaultValue={start?.address}
-            placeholder="Flat, building, street"
-            pattern=".*\S.*"
-            maxLength={500}
-            required
-          />
-        </label>
-        <div className="row">
-          <button className="primary">Save address</button>
-          <button type="button" className="quiet" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      </form>
+      {children}
+      <button className="quiet" onClick={onClose}>
+        Close
+      </button>
     </dialog>
+  );
+}
+
+function AddressForm({ start, onSaved }: { start: Address | null; onSaved: (a: Address) => Promise<void> }) {
+  const [point, setPoint] = useState<Point | null>(start);
+  const [fit, setFit] = useState(0);
+  const [note, setNote] = useState("");
+  return (
+    <Form
+      submit="Save address"
+      run={async (v) => {
+        if (!point) throw new Error("Tap the map to show us where to come.");
+        const path = `/customer/addresses${start ? `/${start.id}` : ""}`;
+        const body = { ...v, lat: point.lat, lng: point.lng };
+        await onSaved(await api<Address>("CUSTOMER", path, { method: start ? "PUT" : "POST", body }));
+      }}
+    >
+      <h2>{start ? "Change this address" : "Add an address"}</h2>
+      <LiveMap
+        label="Delivery location"
+        pins={point ? [{ id: "home", kind: "home", lat: point.lat, lng: point.lng }] : []}
+        fitKey={String(fit)}
+        onPick={setPoint}
+      />
+      <p>
+        Tap the map to place the pin.{" "}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            navigator.geolocation.getCurrentPosition(
+              (p) => {
+                setPoint({ lat: p.coords.latitude, lng: p.coords.longitude });
+                setFit(fit + 1);
+                setNote("");
+              },
+              () => setNote("Your location isn't available. Place the pin by hand."),
+            )
+          }
+        >
+          Use my location
+        </button>
+      </p>
+      <Problem>{note}</Problem>
+      <label>
+        Address
+        <input
+          name="address"
+          defaultValue={start?.address}
+          placeholder="Flat, building, street"
+          maxLength={500}
+          required
+        />
+      </label>
+      <label>
+        Name it
+        <input name="label" defaultValue={start?.label ?? "Home"} maxLength={40} required />
+      </label>
+    </Form>
+  );
+}
+
+function Addresses({ list, reload }: { list: Address[]; reload: () => Promise<void> }) {
+  const [open, setOpen] = useState<Address | "new" | null>(null);
+  return (
+    <section>
+      <h2>Saved addresses</h2>
+      <ul className="devices">
+        {list.map((a) => (
+          <li key={a.id}>
+            <span>
+              <strong>{a.label}</strong>
+              <small>{a.address}</small>
+            </span>
+            <button className="secondary" onClick={() => setOpen(a)}>
+              Change
+            </button>
+            <Action
+              className="quiet danger"
+              run={async () => {
+                await api("CUSTOMER", `/customer/addresses/${a.id}`, { method: "DELETE" });
+                await reload();
+              }}
+            >
+              Remove
+            </Action>
+          </li>
+        ))}
+      </ul>
+      <button className="secondary" onClick={() => setOpen("new")}>
+        Add an address
+      </button>
+      {open && (
+        <Dialog onClose={() => setOpen(null)}>
+          <AddressForm
+            start={open === "new" ? null : open}
+            onSaved={async () => {
+              await reload();
+              setOpen(null);
+            }}
+          />
+        </Dialog>
+      )}
+    </section>
   );
 }
 
@@ -175,7 +258,7 @@ function MenuPage({ address, askAddress }: { address: Address | null; askAddress
     const body = {
       restaurant_id: id,
       items: lines.map((i) => ({ menu_item_id: i.id, quantity: basket[i.id] })),
-      delivery_address: address,
+      delivery_address: { address: address.address, lat: address.lat, lng: address.lng },
       customer_note: note.trim() || undefined,
     };
     const contents = JSON.stringify(body);
@@ -320,7 +403,7 @@ function Follow() {
     { id: "restaurant", kind: "restaurant", label: order.restaurant.name, ...at(order.restaurant) },
     { id: "home", kind: "home", label: "You", ...at(home) },
     ...(rider
-      ? [{ id: "rider", kind: "rider" as const, label: "Your rider", faded: rider.stale, ...at(rider) }]
+      ? [{ id: "rider", kind: "rider" as const, label: order.rider_name ?? "Your rider", faded: rider.stale, ...at(rider) }]
       : []),
   ];
   const line = finished
@@ -333,7 +416,7 @@ function Follow() {
   const headline = unpaid
     ? "Pay to send it to the kitchen"
     : status === "READY" && (rider || order.rider_id)
-      ? "A rider is collecting your food"
+      ? `${order.rider_name ?? "A rider"} is collecting your food`
       : HEADLINE[status];
 
   return (

@@ -26,7 +26,9 @@ certifi==2026.11.20
     #   httpcore
     #   httpx
 cffi==2.1.1
-    # via argon2-cffi-bindings
+    # via
+    #   argon2-cffi-bindings
+    #   cryptography
 click==8.5.1
     # via
     #   celery
@@ -40,6 +42,8 @@ click-plugins==1.1.1.2
     # via celery
 click-repl==0.4.1
     # via celery
+cryptography==51.0.1
+    # via tomato-live (pyproject.toml)
 fastapi==0.168.4
     # via tomato-live (pyproject.toml)
 greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'

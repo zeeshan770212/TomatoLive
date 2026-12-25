@@ -20,8 +20,12 @@ def rider_location_key(rider_id: object) -> str:
     return f"rider:location:{rider_id}"
 
 
-def auth_active_key(user_id: object) -> str:
-    return f"auth:active:{user_id}"
+def auth_active_key(user_id: object, session_id: object) -> str:
+    return f"auth:active:{user_id}:{session_id}"
+
+
+def limit_key(scope: str, subject: object, window: int) -> str:
+    return f"limit:{scope}:{subject}:{window}"
 
 
 def rider_channel(rider_id: object) -> str:

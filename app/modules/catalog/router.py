@@ -119,7 +119,7 @@ def get_menu(restaurant_id: uuid.UUID, user: CurrentUser) -> MenuResponse:
         query = query.where(MenuItem.is_available)
     with transaction() as session:
         restaurant = session.get(Restaurant, restaurant_id)
-        if restaurant is None or not restaurant.is_active:
+        if restaurant is None or not (restaurant.is_active or user.restaurant_id == restaurant_id):
             raise NotFoundError("Restaurant not found")
         items = session.scalars(query.order_by(MenuItem.price_minor, MenuItem.id)).all()
     return MenuResponse(restaurant_id=restaurant_id, items=[_item(i) for i in items])

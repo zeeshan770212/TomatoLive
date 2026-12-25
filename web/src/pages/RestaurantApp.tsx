@@ -2,21 +2,31 @@ import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Route, Routes } from "react-router";
 import { api, type Me, type MenuItem, type Order, usePoll } from "../api";
 import { Action, Bar, clock, Plate, Problem, rupees, shortId, since, useNow } from "../ui";
+import { Account } from "./Account";
+import { Apply } from "./Apply";
 
 export function RestaurantApp() {
-  const me = usePoll<Me>("RESTAURANT", "/auth/me").data;
+  const { data: me, error, reload } = usePoll<Me>("RESTAURANT", "/auth/me", 10_000);
+  const trading = me?.approval_status === "APPROVED" || me?.approval_status === "SUSPENDED";
   return (
     <div className="page">
       <Bar role="RESTAURANT">
         <strong>{me?.restaurant?.name}</strong>
         <NavLink to="/restaurant" end>
-          Orders
+          {trading ? "Orders" : "Application"}
         </NavLink>
-        <NavLink to="/restaurant/menu">Menu</NavLink>
+        {me?.restaurant_id && <NavLink to="/restaurant/menu">Menu</NavLink>}
       </Bar>
+      {!me && <Problem>{error}</Problem>}
+      {me?.approval_status === "SUSPENDED" && (
+        <p className="notice">
+          Your restaurant is suspended, so customers can't order. {me.review_note} You can finish the orders you have.
+        </p>
+      )}
       <Routes>
-        <Route index element={<Rail />} />
+        <Route index element={me && (trading ? <Rail /> : <Apply me={me} onSent={reload} />)} />
         <Route path="menu" element={me?.restaurant_id && <Menu id={me.restaurant_id} />} />
+        <Route path="account" element={<Account role="RESTAURANT" />} />
       </Routes>
     </div>
   );
@@ -70,11 +80,12 @@ function Rail() {
                   </li>
                 ))}
               </ul>
+              {o.customer_name && <p>For {o.customer_name}</p>}
               {o.customer_note && <p className="note">{o.customer_note}</p>}
               {o.status === "PLACED" && <Action run={move(o.id, "ACCEPTED")}>Accept order</Action>}
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
               {o.status === "READY" && (
-                <p className="wait">{o.rider_id ? "A rider is on the way" : "Finding the nearest rider"}</p>
+                <p className="wait">{o.rider_id ? `${o.rider_name ?? "A rider"} is on the way` : "Finding the nearest rider"}</p>
               )}
               {(o.status === "ACCEPTED" || o.status === "READY") && (
                 <Action

@@ -7,7 +7,9 @@ from sqlalchemy.exc import OperationalError
 from starlette.concurrency import run_in_threadpool
 
 from app.api.types import UtcDatetime, errors, text
+from app.config import get_settings
 from app.errors import DependencyUnavailableError
+from app.infrastructure.limits import allow
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.support import service
 from app.modules.support.delays import Confidence, Reason
@@ -52,7 +54,7 @@ class DelayClassification(BaseModel):
     confidence: Confidence
 
 
-@router.post("/ask", summary="Ask about an order", responses=errors(401, 403, 404, 503))
+@router.post("/ask", summary="Ask about an order", responses=errors(401, 403, 404, 429, 503))
 async def ask(body: SupportRequest, principal: CurrentUser) -> SupportAnswer | DelayClassification:
     """Answers questions such as "Where is my order?" and "Why is it late?" from order data.
 
@@ -62,6 +64,8 @@ async def ask(body: SupportRequest, principal: CurrentUser) -> SupportAnswer | D
 
     With `"mode": "DELAY_CLASSIFICATION"`, an admin gets the delay reason and its evidence.
     """
+    limit = get_settings().rate_limit_support_per_minute
+    await run_in_threadpool(allow, "support", principal.user_id, limit)
     try:
         if body.mode == "DELAY_CLASSIFICATION":
             order_id, delay = await run_in_threadpool(

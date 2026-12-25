@@ -158,6 +158,9 @@ Stores login identities and role information.
 | `phone` | VARCHAR(32) | Yes | Normalized phone number in international format |
 | `password_hash` | TEXT | Yes | Argon2id or bcrypt password hash; may be null for an externally provisioned identity if that flow is later added |
 | `role` | VARCHAR(20) | No | `CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN` |
+| `staff_role` | VARCHAR(20) | Yes | `SUPPORT`, `OPERATIONS`, or `SUPER_ADMIN`; set exactly for `ADMIN` accounts |
+| `full_name` | TEXT | Yes | Shown to the other parties of an order as a first name |
+| `totp_secret`, `totp_last_step` | TEXT, BIGINT | Yes | Encrypted authenticator secret, and the last code used |
 | `is_active` | BOOLEAN | No | Whether the identity may authenticate; default `TRUE` |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | No | Last update timestamp |
@@ -167,7 +170,7 @@ Stores login identities and role information.
 - Primary key: `id`.
 - At least one of `email` or `phone` must be present.
 - `role` must be one of the four supported roles.
-- Create unique partial indexes on `LOWER(email)` and on `phone` where the respective value is not null.
+- An email is unique per role, not overall: a rider may also be a customer (`uq_users_email_role`).
 - Do not store plaintext passwords or access tokens.
 
 **Notes**
@@ -1014,6 +1017,7 @@ Use ordered, reversible Alembic migrations. A practical initial breakdown is:
 | `0007_events_and_outbox` | `order_events`, `outbox_events` |
 | `0008_operations_support` | `delay_assessments` |
 | `0009_constraint_and_index_review` | Additional indexes/checks after integration tests and query review |
+| `0010_accounts_and_approvals` | Sessions, one-time codes, saved addresses, audit log, staff levels, and approval of restaurants and riders (Document 11) |
 
 Migrations should include both upgrade and downgrade paths where downgrade is safe. Destructive downgrades must be clearly documented.
 

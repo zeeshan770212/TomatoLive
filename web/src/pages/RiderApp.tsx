@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, Route, Routes } from "react-router";
 import { api, CITY, type Dashboard, type Me, type Order, type Point, usePoll } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
 import { Action, Bar, km, Problem, rupees, shortId } from "../ui";
+import { Account } from "./Account";
+import { Apply } from "./Apply";
 
 const PING_MS = 2000;
 const SPEED_KMPH = 20;
@@ -27,11 +30,24 @@ function nextStop(orders: Order[], from: Point | null): { order: Order; to: Poin
 }
 
 export function RiderApp() {
-  const me = usePoll<Me>("RIDER", "/auth/me").data;
+  const { data: me, error, reload } = usePoll<Me>("RIDER", "/auth/me", 10_000);
+  const riding = me?.approval_status === "APPROVED" || me?.approval_status === "SUSPENDED";
   return (
     <div className="page rider-page">
-      <Bar role="RIDER" />
-      {me?.rider_id && <Ride id={me.rider_id} />}
+      <Bar role="RIDER">
+        <Link to="/rider">{riding ? "Ride" : "Application"}</Link>
+      </Bar>
+      {!me && <Problem>{error}</Problem>}
+      {me?.approval_status === "SUSPENDED" && (
+        <p className="notice">You're suspended, so you won't get new orders. {me.review_note}</p>
+      )}
+      <Routes>
+        <Route
+          index
+          element={me && (riding && me.rider_id ? <Ride id={me.rider_id} /> : <Apply me={me} onSent={reload} />)}
+        />
+        <Route path="account" element={<Account role="RIDER" />} />
+      </Routes>
     </div>
   );
 }
@@ -203,7 +219,8 @@ function Ride({ id }: { id: string }) {
               <div>
                 <h2>{pickup ? `Collect from ${o.restaurant.name}` : `Deliver to ${o.delivery_address?.address}`}</h2>
                 <p>
-                  #{shortId(o.id)}, {o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}
+                  #{shortId(o.id)}
+                  {o.customer_name && ` for ${o.customer_name}`}, {o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}
                 </p>
                 {pickup && <p>{o.restaurant.address}</p>}
                 {!pickup && o.customer_note && <p className="note">{o.customer_note}</p>}

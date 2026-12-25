@@ -2,12 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Role = "CUSTOMER" | "RESTAURANT" | "RIDER" | "ADMIN";
 export type Status = "PLACED" | "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED";
+export type StaffRole = "SUPPORT" | "OPERATIONS" | "SUPER_ADMIN";
+export type Approval = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
 export type Point = { lat: number; lng: number };
+export type Address = Point & { id: string; label: string; address: string };
 
 export type Me = {
   id: string;
   role: Role;
+  staff_role: StaffRole | null;
+  name: string | null;
   email: string | null;
+  phone: string | null;
+  approval_status: Approval | null;
+  review_note: string | null;
   restaurant_id: string | null;
   restaurant: ({ name: string; address: string } & Point) | null;
   rider_id: string | null;
@@ -34,6 +42,8 @@ export type Order = {
   restaurant_id: string;
   restaurant: { name: string; address: string } & Point;
   rider_id: string | null;
+  rider_name: string | null;
+  customer_name: string | null;
   items: { name: string; quantity: number; subtotal: number }[];
   delivery_address: ({ address: string | null } & Point) | null;
   customer_note: string | null;
@@ -80,22 +90,69 @@ export type Demo = { centre: Point; restaurants: { id: string; name: string }[] 
 
 export const CITY: Point = { lat: 17.385, lng: 78.4867 };
 
-/* One session per role, so all four apps can be open in one browser. */
-const keyOf = (role: Role) => `tomato-live:${role}`;
-type Saved = { token: string; expires: number };
+/* One session per role, so all four apps can be open in one browser. The access token lives only
+   in this page's memory. The browser keeps the refresh token in a cookie no script can read. */
+export const PORTAL: Record<Role, string> = {
+  CUSTOMER: "customer",
+  RESTAURANT: "restaurant",
+  RIDER: "rider",
+  ADMIN: "staff",
+};
+type Token = { access_token: string; expires_in: number; user: { role: Role } };
+const live: Partial<Record<Role, { token: string; expires: number }>> = {};
+const pending: Partial<Record<Role, Promise<string | null>>> = {};
+/** Roles whose session ended without the user asking for it. */
+export const ended = new Set<Role>();
+// Remembers only that there was a session, so signed-out visitors cause no failed request.
+const mark = (role: Role) => `tomato-live:session:${role}`;
+// Earlier versions kept tokens and an address here.
+for (const old of [...Object.keys(PORTAL), "address"]) localStorage.removeItem(`tomato-live:${old}`);
+const changed = () => window.dispatchEvent(new Event("session"));
 
-export function tokenOf(role: Role): string | null {
-  try {
-    const saved = JSON.parse(localStorage.getItem(keyOf(role)) ?? "null") as Saved | null;
-    return saved && saved.expires > Date.now() ? saved.token : null;
-  } catch {
-    return null;
-  }
+export function adopt(reply: Token) {
+  const role = reply.user.role;
+  live[role] = { token: reply.access_token, expires: Date.now() + reply.expires_in * 1000 };
+  localStorage.setItem(mark(role), "1");
+  ended.delete(role);
+  changed();
 }
 
-export function signOut(role: Role) {
-  localStorage.removeItem(keyOf(role));
-  window.dispatchEvent(new Event("session"));
+function forget(role: Role) {
+  delete live[role];
+  localStorage.removeItem(mark(role));
+  changed();
+}
+
+// Signing out in one tab signs the others out.
+window.addEventListener("storage", (e) => {
+  for (const role of Object.keys(PORTAL) as Role[])
+    if (e.key === mark(role) && e.newValue === null) forget(role);
+});
+
+/** A token that is good for a while yet, or null when signed out. Throws when offline. */
+export function freshToken(role: Role): Promise<string | null> {
+  const now = live[role];
+  if (now && now.expires > Date.now() + 20_000) return Promise.resolve(now.token);
+  if (!now && !localStorage.getItem(mark(role))) return Promise.resolve(null);
+  return (pending[role] ??= api<Token>(null, "/auth/refresh", { body: { portal: PORTAL[role] } })
+    .then(
+      (reply) => {
+        adopt(reply);
+        return reply.access_token;
+      },
+      (e: ApiError) => {
+        if (e.status !== 401) throw e;
+        ended.add(role);
+        forget(role);
+        return null;
+      },
+    )
+    .finally(() => delete pending[role]));
+}
+
+export async function signOut(role: Role) {
+  await api(null, "/auth/logout", { body: { portal: PORTAL[role] } });
+  forget(role);
 }
 
 export class ApiError extends Error {
@@ -111,10 +168,8 @@ export class ApiError extends Error {
 type Options = { method?: string; body?: unknown; headers?: Record<string, string> };
 
 export async function api<T>(role: Role | null, path: string, options: Options = {}): Promise<T> {
-  const token = role && tokenOf(role);
-  let response: Response;
-  try {
-    response = await fetch(`/api${path}`, {
+  const send = (token: string | null) =>
+    fetch(`/api${path}`, {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers: {
         ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -122,48 +177,51 @@ export async function api<T>(role: Role | null, path: string, options: Options =
         ...options.headers,
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    }).catch(() => {
+      throw new ApiError("Can't reach Tomato Live. Check your connection and try again.", "OFFLINE", 0);
     });
-  } catch {
-    throw new ApiError("Can't reach Tomato Live. Check your connection and try again.", "OFFLINE", 0);
+  let response = await send(role && (await freshToken(role)));
+  if (response.status === 401 && role && live[role]) {
+    // Closed from elsewhere, or the clock is wrong: the refresh tells which.
+    live[role].expires = 0;
+    const token = await freshToken(role);
+    if (token) response = await send(token);
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && role) signOut(role);
     const error = body?.error;
     const field = error?.details?.fields?.[0];
-    const message = field ? `${field.field}: ${field.issue}` : error?.message;
+    const issue = field?.issue.replace(/^Value error, /, "");
+    const message = field ? (field.field ? `${words(field.field)}: ${issue}` : issue) : error?.message;
     throw new ApiError(message ?? "Something went wrong. Try again.", error?.code ?? "", response.status);
   }
   return body as T;
 }
 
-type Token = { access_token: string; expires_in: number; user: { role: Role } };
+export const words = (code: string) => code.toLowerCase().replaceAll("_", " ");
 
-/** Saves the session under the account's real role, which it returns. */
-export async function signIn(path: string, body: unknown): Promise<Role> {
-  const reply = await api<Token>(null, path, { body });
-  const saved: Saved = {
-    token: reply.access_token,
-    expires: Date.now() + reply.expires_in * 1000,
-  };
-  localStorage.setItem(keyOf(reply.user.role), JSON.stringify(saved));
-  window.dispatchEvent(new Event("session"));
-  return reply.user.role;
+export async function signIn(path: string, body: unknown): Promise<void> {
+  adopt(await api<Token>(null, path, { body }));
 }
 
-export function useSession(role: Role): string | null {
-  const [token, setToken] = useState(() => tokenOf(role));
+export type SessionState = "loading" | "in" | "out" | "offline";
+
+export function useSession(role: Role): SessionState {
+  const [state, setState] = useState<SessionState>(live[role] ? "in" : "loading");
   useEffect(() => {
-    const update = () => setToken(tokenOf(role));
+    const update = () => {
+      if (live[role]) return setState("in");
+      freshToken(role).then((t) => setState(t ? "in" : "out"), () => setState("offline"));
+    };
     update();
     window.addEventListener("session", update);
-    window.addEventListener("storage", update);
+    window.addEventListener("online", update);
     return () => {
       window.removeEventListener("session", update);
-      window.removeEventListener("storage", update);
+      window.removeEventListener("online", update);
     };
   }, [role]);
-  return token;
+  return state;
 }
 
 /** Loads now and then every `ms`. A failed refresh keeps the last good data on screen. */
@@ -243,11 +301,13 @@ export function useTracking(role: Role, orderId: string): Tracking {
     const run = async () => {
       while (!abort.signal.aborted && !finished) {
         try {
+          const token = await freshToken(role);
+          if (!token) return;
           const response = await fetch(`/api/orders/${orderId}/track`, {
-            headers: { Authorization: `Bearer ${tokenOf(role)}` },
+            headers: { Authorization: `Bearer ${token}` },
             signal: abort.signal,
           });
-          if (response.status === 401) return signOut(role);
+          if (response.status === 401 && live[role]) live[role].expires = 0;
           if (response.status === 403 || response.status === 404) return;
           if (response.ok && response.body) {
             const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

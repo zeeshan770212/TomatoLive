@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.types import to_major
-from app.models import Assignment, Order, OrderItem, Restaurant
+from app.models import Assignment, Order, OrderItem, Restaurant, Rider, User
 from app.modules.orders.schemas import (
     DeliveryAddress,
     OrderItemResponse,
@@ -22,7 +22,7 @@ def order_response(session: Session, order: Order, viewer_role: str) -> OrderRes
 def order_responses(
     session: Session, orders: Sequence[Order], viewer_role: str
 ) -> list[OrderResponse]:
-    """Three queries however many orders there are."""
+    """Four queries however many orders there are."""
     ids = [order.id for order in orders]
     items: dict[uuid.UUID, list[OrderItemResponse]] = defaultdict(list)
     for item in session.scalars(
@@ -37,13 +37,22 @@ def order_responses(
                 subtotal=to_major(item.subtotal_minor),
             )
         )
-    riders: dict[uuid.UUID, uuid.UUID] = {}
-    for order_id, rider_id in session.execute(
-        select(Assignment.order_id, Assignment.rider_id).where(
-            Assignment.order_id.in_(ids), Assignment.status != "CANCELLED"
-        )
+    riders: dict[uuid.UUID, tuple[uuid.UUID, str | None]] = {}
+    for order_id, rider_id, name in session.execute(
+        select(Assignment.order_id, Assignment.rider_id, User.full_name)
+        .join(Rider, Rider.id == Assignment.rider_id)
+        .join(User, User.id == Rider.user_id)
+        .where(Assignment.order_id.in_(ids), Assignment.status != "CANCELLED")
     ):
-        riders[order_id] = rider_id
+        riders[order_id] = rider_id, _first(name)
+    customers = {
+        user_id: _first(name)
+        for user_id, name in session.execute(
+            select(User.id, User.full_name).where(
+                User.id.in_({order.customer_id for order in orders})
+            )
+        )
+    }
     restaurants = {
         restaurant.id: OrderRestaurant(
             name=restaurant.name,
@@ -60,18 +69,25 @@ def order_responses(
             order,
             viewer_role,
             items[order.id],
-            riders.get(order.id),
+            riders.get(order.id, (None, None)),
+            customers.get(order.customer_id),
             restaurants[order.restaurant_id],
         )
         for order in orders
     ]
 
 
+def _first(name: str | None) -> str | None:
+    """Strangers who meet at a door need a first name, not a full one."""
+    return name.split()[0] if name and name.strip() else None
+
+
 def _response(
     order: Order,
     viewer_role: str,
     items: list[OrderItemResponse],
-    rider_id: uuid.UUID | None,
+    rider: tuple[uuid.UUID | None, str | None],
+    customer_name: str | None,
     restaurant: OrderRestaurant,
 ) -> OrderResponse:
     """Built field by field, so a new database column is never exposed by accident."""
@@ -89,7 +105,9 @@ def _response(
             "payment_status": order.payment_status,
             "restaurant_id": order.restaurant_id,
             "restaurant": restaurant,
-            "rider_id": rider_id,
+            "rider_id": rider[0],
+            "rider_name": rider[1],
+            "customer_name": customer_name,
             "items": items,
             "delivery_address": None if viewer_role == "RESTAURANT" else address,
             "customer_note": order.customer_note,

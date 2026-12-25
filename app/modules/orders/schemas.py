@@ -77,6 +77,8 @@ class OrderResponse(BaseModel):
     restaurant_id: uuid.UUID
     restaurant: OrderRestaurant
     rider_id: uuid.UUID | None = Field(description="Assigned rider, once there is one")
+    rider_name: str | None = Field(description="First name")
+    customer_name: str | None = Field(description="First name")
     items: list[OrderItemResponse]
     delivery_address: DeliveryAddress | None = Field(
         description="Hidden from the restaurant, which does not need it"

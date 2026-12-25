@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { Link } from "react-router";
-import { type Role, type Status, signOut } from "./api";
+import { Link, NavLink } from "react-router";
+import type { Role, Status } from "./api";
 
 export const rupees = (n: number) =>
   `₹${n.toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -27,14 +27,65 @@ export function Logo() {
   );
 }
 
+export const HOME: Record<Role, string> = {
+  CUSTOMER: "/customer",
+  RESTAURANT: "/restaurant",
+  RIDER: "/rider",
+  ADMIN: "/ops",
+};
+
+/** A form that waits for its action and shows why it failed. Values arrive trimmed. */
+export function Form({
+  run,
+  submit,
+  children,
+  className,
+}: {
+  run: (values: Record<string, string>, form: HTMLFormElement) => Promise<unknown>;
+  submit: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <form
+      className={className}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const values: Record<string, string> = {};
+        new FormData(form).forEach((value, key) => {
+          values[key] = key.includes("password") ? String(value) : String(value).trim();
+        });
+        setBusy(true);
+        setError("");
+        try {
+          await run(values, form);
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {children}
+      <button className="primary" disabled={busy} aria-busy={busy}>
+        {submit}
+      </button>
+      <Problem>{error}</Problem>
+    </form>
+  );
+}
+
 export function Bar({ role, children }: { role: Role; children?: ReactNode }) {
   return (
     <header className="bar">
       <Logo />
       <nav>{children}</nav>
-      <button className="quiet" onClick={() => signOut(role)}>
-        Sign out
-      </button>
+      <NavLink className="quiet" to={`${HOME[role]}/account`}>
+        Account
+      </NavLink>
     </header>
   );
 }

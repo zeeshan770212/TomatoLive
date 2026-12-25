@@ -260,7 +260,16 @@ The following are the initial configuration contract. Values are defaults for lo
 | `CELERY_RESULT_BACKEND` | `redis://redis:6379/2` | No | Task result backend; omit/disable if task results are not needed |
 | `JWT_SECRET_KEY` | `replace-with-a-secure-secret` | Yes | JWT signing secret; generate a high-entropy value outside source control |
 | `JWT_ALGORITHM` | `HS256` | No | JWT signing algorithm |
-| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | No | Access token lifetime |
+| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | No | Access token lifetime |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | No | How long an unused session lasts; staff sessions always last 12 hours |
+| `DATA_ENCRYPTION_KEY` | empty | Production | Encrypts authenticator secrets; without it, `JWT_SECRET_KEY` stands in |
+| `EMAIL_PROVIDER` | `log` | Production: `smtp` | `smtp`, or `log` to write emails, codes included, to the log |
+| `EMAIL_FROM` | `Tomato Live <hello@tomato-live.invalid>` | No | Sender of every email |
+| `SMTP_HOST` | `localhost` | With `smtp` | Mail server; Compose uses its local inbox, `mailpit` |
+| `SMTP_PORT` | `1025` | No | Mail server port |
+| `SMTP_USERNAME` | empty | No | Mail server account |
+| `SMTP_PASSWORD` | empty | No | Mail server password |
+| `SMTP_STARTTLS` | `false` | Production: `true` | Encrypt the connection to the mail server |
 | `PASSWORD_HASH_SCHEME` | `argon2id` | No | Password hashing policy |
 | `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | Yes for evaluation | Exact test secret required by the assignment |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | `300` | No | Accepted webhook timestamp window |
@@ -639,6 +648,7 @@ migrations/versions/
   0007_events_and_outbox.py
   0008_operations_support.py
   0009_constraint_and_index_review.py
+  0010_accounts_and_approvals.py
 ```
 
 This sequence is owned by Document 02. Avoid one giant migration that is hard to review.

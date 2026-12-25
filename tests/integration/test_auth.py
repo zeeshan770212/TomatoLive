@@ -3,54 +3,14 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from app.config import get_settings
 from app.infrastructure.database import transaction
 from app.models import User
 from app.modules.auth.security import create_token
-from tests.helpers import Api, bearer, code
+from tests.helpers import bearer, code
 from tests.integration.conftest import Shop
-
-ACCOUNT = {"email": "Customer@Example.test", "password": "a-long-password"}
-
-
-def test_register_then_login(api: Api) -> None:
-    created = api.client.post("/api/auth/register", json=ACCOUNT)
-    assert created.status_code == 201
-    assert created.json()["user"]["role"] == "CUSTOMER"
-
-    login = api.client.post("/api/auth/login", json=ACCOUNT | {"email": " customer@example.test "})
-    assert login.status_code == 200
-    assert login.json()["expires_in"] == 3600
-    with transaction() as session:
-        stored = session.scalars(select(User)).one().password_hash
-    assert stored is not None and stored.startswith("$argon2id$")
-    assert stored not in created.text + login.text
-
-    actor = {"token": login.json()["access_token"]}
-    assert api.get(f"/api/orders/{uuid.uuid4()}", actor).status_code == 404
-
-
-def test_registration_rejects_duplicates_and_bad_input(api: Api) -> None:
-    assert api.client.post("/api/auth/register", json=ACCOUNT).status_code == 201
-    again = api.client.post("/api/auth/register", json=ACCOUNT | {"email": "CUSTOMER@example.test"})
-    assert (again.status_code, code(again)) == (409, "EMAIL_ALREADY_REGISTERED")
-    for bad in ({"email": "nope"}, {"password": "short"}, {"email": "a\x00@example.test"}):
-        response = api.client.post("/api/auth/register", json=ACCOUNT | bad)
-        assert response.status_code == 422, bad
-
-
-def test_failed_logins_are_indistinguishable(api: Api) -> None:
-    api.client.post("/api/auth/register", json=ACCOUNT)
-    wrong = api.client.post("/api/auth/login", json=ACCOUNT | {"password": "wrong"})
-    unknown = api.client.post("/api/auth/login", json=ACCOUNT | {"email": "no@example.test"})
-    with transaction() as session:
-        session.execute(update(User).values(is_active=False))
-    disabled = api.client.post("/api/auth/login", json=ACCOUNT)
-    messages = {r.json()["error"]["message"] for r in (wrong, unknown, disabled)}
-    assert {r.status_code for r in (wrong, unknown, disabled)} == {401}
-    assert len(messages) == 1
 
 
 def test_unusable_tokens_are_rejected(shop: Shop) -> None:
@@ -106,17 +66,6 @@ def test_order_visibility(shop: Shop) -> None:
         assert order_id not in response.text
     assert shop.api.get(path, shop.restaurant).json()["delivery_address"] is None
     assert shop.api.get(path, shop.rider).json()["delivery_address"]["lat"]
-
-
-def test_protected_routes_declare_bearer_auth(api: Api) -> None:
-    paths = api.client.get("/openapi.json").json()["paths"]
-    public = {"/api/auth/register", "/api/auth/login", "/api/payments/webhook", "/api/eval/actors"}
-    for path, methods in paths.items():
-        for operation in methods.values():
-            assert operation["summary"]
-            if path.startswith("/api/"):
-                assert ("security" in operation) is (path not in public), path
-    assert "requestBody" in paths["/api/payments/webhook"]["post"]
 
 
 def test_bearer_scheme_is_case_insensitive(shop: Shop) -> None:

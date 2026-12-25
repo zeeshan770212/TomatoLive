@@ -162,40 +162,38 @@ Return `403 FORBIDDEN` for an authenticated principal that lacks permission. Ret
 
 ### 4.4 Authentication endpoints (supporting API)
 
-The assignment does not prescribe registration or login paths, but a runnable backend needs a way to issue JWTs outside the evaluation actor hook. The following supporting endpoints are proposed:
+The assignment does not prescribe sign-in paths. Customers, restaurants, riders, and staff each have their own; [Document 11](11-accounts-and-roles.md) explains the design and `/docs` has every field. `{portal}` is `restaurant` or `rider`, and for passwords also `staff`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/auth/register` | Register a customer, restaurant, or rider; `ADMIN` is refused |
-| `GET` | `/api/auth/me` | The caller's account and profile IDs |
-| `GET` | `/api/restaurants` | Restaurants with something on sale |
+| `POST` | `/api/auth/customer/code`, `/customer/verify` | Email a code; exchange it for a session, creating the account the first time |
+| `POST` | `/api/auth/{portal}/register`, `/{portal}/confirm` | Open a partner account; it exists once the emailed code comes back |
+| `POST` | `/api/auth/{portal}/login` | Restaurants and riders: email and password |
+| `POST` | `/api/auth/staff/login`, `/staff/two-step` | Staff: password, then a code from the authenticator app |
+| `POST` | `/api/auth/{portal}/forgot-password`, `/{portal}/reset-password` | New password by emailed code; signs out every device |
+| `POST` | `/api/auth/refresh`, `/logout` | Use or end the session in the refresh cookie |
+| `GET`, `PATCH` | `/api/auth/me` | Own account, profile IDs, and approval status |
+| `GET`, `DELETE`, `POST` | `/api/auth/sessions`, `/{id}`, `/close-others` | See and sign out devices |
+| `POST` | `/api/auth/change-password` | Everyone with a password |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/customer/addresses`, `/{id}` | Saved addresses |
+| `GET`, `PUT` | `/api/restaurant/application`, `/api/rider/application` | Apply, or correct an application |
+| `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
+| `GET` | `/api/restaurants` | Approved restaurants with something on sale |
 | `POST`, `PATCH` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}` | Add or change a dish; the restaurant itself only |
-| `GET` | `/api/orders` | The caller's own orders; admins see all |
-| `POST` | `/api/payments/checkout` | Mock payment page: signs and processes a success event |
+| `GET` | `/api/orders` | The caller's own orders; staff see all |
+| `POST` | `/api/payments/checkout` | Mock payment page; absent when `APP_ENV=production` |
 | `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
 | `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
-| `GET` | `/api/operations/overview` | Counts, online riders, active orders; admins only |
+| `GET` | `/api/operations/overview` | Counts, online riders, active orders; staff only |
 | `GET`, `POST` | `/api/demo`, `/api/demo/session` | Demo accounts; only with `ENABLE_DEMO=true` |
-| `POST` | `/api/auth/login` | Verify credentials and issue an access token |
 
-Restaurant, rider, and admin identities should be provisioned through controlled setup/admin seed flows, not by allowing public self-registration with privileged roles. A refresh-token endpoint is not needed for the initial assignment unless token renewal is implemented deliberately.
-
-Login request:
-
-```json
-{
-  "email": "customer@example.test",
-  "password": "example-password"
-}
-```
-
-Login response:
+Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie:
 
 ```json
 {
   "access_token": "<jwt>",
   "token_type": "bearer",
-  "expires_in": 3600,
+  "expires_in": 900,
   "user": {
     "id": "<user-uuid>",
     "role": "CUSTOMER"
@@ -203,7 +201,7 @@ Login response:
 }
 ```
 
-Never return a password hash. Registration and login are supporting endpoints, not fixed evaluator hooks.
+Never return a password hash. These are supporting endpoints, not fixed evaluator hooks.
 
 ---
 
@@ -1362,9 +1360,9 @@ Redis fixed-window counters, one minute wide. Exceeding a limit returns `429 RAT
 | Each authenticated user | `RATE_LIMIT_USER_PER_MINUTE` | 600 |
 | Location pings, each rider | `RATE_LIMIT_LOCATION_PER_MINUTE` | 120 |
 | AI support, each user | `RATE_LIMIT_SUPPORT_PER_MINUTE` | 30 |
-| Login and register, each IP | `RATE_LIMIT_AUTH_PER_MINUTE` | 30 |
+| Sign-in requests, each IP | `RATE_LIMIT_AUTH_PER_MINUTE` | 30 |
 
-Signed webhooks, evaluation hooks, and health checks are not limited, because an evaluator sends all of its traffic from one address. If Redis is unavailable, requests are allowed.
+Signed webhooks, evaluation hooks, and health checks are not limited, because an evaluator sends all of its traffic from one address. Accounts from the evaluation hook get ten times the per-user limits. If Redis is unavailable, ordinary requests are allowed, but signing in returns 503, because guessing passwords and codes must stay limited. The limits on codes and wrong passwords are in Document 11.
 
 ## 22. API observability and correlation
 

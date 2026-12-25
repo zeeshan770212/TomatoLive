@@ -7,14 +7,18 @@ from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
+from app.config import get_settings
 from app.errors import ForbiddenError
 from app.infrastructure.database import transaction
-from app.models import Restaurant, Rider, User
+from app.infrastructure.limits import EVALUATION_FACTOR, allow
+from app.models import AuthSession, Restaurant, Rider, User
 from app.modules.auth.security import TokenClaims, read_token, unauthorized
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from login or `/api/eval/actors`")
+# Each level may do everything the ones before it may.
+STAFF_LEVELS = ("SUPPORT", "OPERATIONS", "SUPER_ADMIN")
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,15 @@ class Principal:
     role: str
     restaurant_id: uuid.UUID | None = None
     rider_id: uuid.UUID | None = None
+    staff_role: str | None = None
+    session_id: uuid.UUID | None = None
+
+    def is_staff(self, level: str) -> bool:
+        return (
+            self.role == "ADMIN"
+            and self.staff_role is not None
+            and STAFF_LEVELS.index(self.staff_role) >= STAFF_LEVELS.index(level)
+        )
 
 
 def current_claims(
@@ -37,24 +50,51 @@ def current_claims(
 CurrentClaims = Annotated[TokenClaims, Depends(current_claims)]
 
 
+def per_minute(claims: TokenClaims, limit: int) -> int:
+    return limit if claims.session_id else limit * EVALUATION_FACTOR
+
+
 def current_principal(claims: CurrentClaims) -> Principal:
+    allow("user", claims.user_id, per_minute(claims, get_settings().rate_limit_user_per_minute))
     # The connection is released before the endpoint runs and opens its own transaction.
     with transaction() as session:
         row = session.execute(
-            select(User.role, User.is_active, Restaurant.id, Rider.id)
+            select(
+                User.role, User.is_active, User.staff_role, Restaurant.id, Rider.id, AuthSession.id
+            )
             .outerjoin(Restaurant, Restaurant.user_id == User.id)
             .outerjoin(Rider, Rider.user_id == User.id)
+            .outerjoin(
+                AuthSession,
+                and_(
+                    AuthSession.id == claims.session_id,
+                    AuthSession.user_id == User.id,
+                    AuthSession.revoked_at.is_(None),
+                    AuthSession.expires_at > func.now(),
+                ),
+            )
             .where(User.id == claims.user_id)
         ).one_or_none()
     # A token issued before a role change must not keep the old role.
     if row is None or not row[1] or row[0] != claims.role:
         raise unauthorized("The account is not active")
-    return Principal(claims.user_id, row[0], restaurant_id=row[2], rider_id=row[3])
+    if claims.session_id and row[5] is None:
+        raise unauthorized("This session has ended")
+    return Principal(claims.user_id, row[0], row[3], row[4], row[2], claims.session_id)
 
 
 def require(*roles: str) -> Callable[[Principal], Principal]:
     def check(principal: Annotated[Principal, Depends(current_principal)]) -> Principal:
         if principal.role not in roles:
+            raise ForbiddenError("Your role may not perform this action")
+        return principal
+
+    return check
+
+
+def require_staff(level: str) -> Callable[[Principal], Principal]:
+    def check(principal: Annotated[Principal, Depends(current_principal)]) -> Principal:
+        if not principal.is_staff(level):
             raise ForbiddenError("Your role may not perform this action")
         return principal
 

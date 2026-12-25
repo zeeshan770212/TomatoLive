@@ -32,7 +32,9 @@ class Settings(BaseSettings):
 
     jwt_secret_key: SecretStr
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
-    jwt_access_token_expire_minutes: int = Field(60, ge=1)
+    jwt_access_token_expire_minutes: int = Field(15, ge=1)
+    refresh_token_expire_days: int = Field(30, ge=1)
+    data_encryption_key: SecretStr | None = None
     password_hash_scheme: Literal["argon2id"] = "argon2id"
 
     payment_webhook_secret: SecretStr
@@ -45,6 +47,14 @@ class Settings(BaseSettings):
     eval_token_expire_minutes: int = Field(1440, ge=1)
 
     enable_demo: bool = False
+
+    email_provider: Literal["log", "smtp"] = "log"
+    email_from: str = "Tomato Live <hello@tomato-live.invalid>"
+    smtp_host: str = "localhost"
+    smtp_port: int = Field(1025, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_starttls: bool = False
 
     rate_limit_enabled: bool = True
     rate_limit_user_per_minute: int = Field(600, ge=1)
@@ -110,6 +120,12 @@ class Settings(BaseSettings):
             raise ValueError("ENABLE_EVAL_ENDPOINTS must be false in production")
         if self.app_env == "production" and self.enable_demo:
             raise ValueError("ENABLE_DEMO must be false in production")
+        if self.app_env == "production" and self.data_encryption_key is None:
+            raise ValueError("DATA_ENCRYPTION_KEY is required in production")
+        if self.app_env == "production" and not (
+            self.email_provider == "smtp" and self.smtp_starttls
+        ):
+            raise ValueError("Production requires EMAIL_PROVIDER=smtp and SMTP_STARTTLS=true")
         # The brief fixes both values, so a stray override must not reach the evaluators.
         if self.app_env == "evaluation" and (
             self.dispatch_offer_timeout_seconds != 30 or self.rider_offline_seconds != 60

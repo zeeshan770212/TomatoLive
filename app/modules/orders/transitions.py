@@ -28,6 +28,8 @@ def change_status(
         if order is None:
             raise order_not_found()
         check_access(session, principal, order)
+        if principal.role == "ADMIN" and not principal.is_staff("OPERATIONS"):
+            raise ForbiddenError("Your role may not change orders")
         if check_transition(order.status, requested, principal.role):
             _apply(session, locks, principal, order, requested, reason)
             session.flush()

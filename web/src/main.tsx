@@ -10,7 +10,7 @@ import { Landing } from "./pages/Landing";
 import { Ops } from "./pages/Ops";
 import { RestaurantApp } from "./pages/RestaurantApp";
 import { RiderApp } from "./pages/RiderApp";
-import { Guard } from "./pages/SignIn";
+import { Guard } from "./pages/Doors";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

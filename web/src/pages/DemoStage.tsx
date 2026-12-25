@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api, type Demo, signIn, tokenOf } from "../api";
+import { type Address, api, type Demo, freshToken, signIn } from "../api";
 import { Logo, Problem } from "../ui";
 
 /** All four apps at once. They are the real pages, talking to the real API. */
@@ -15,12 +15,12 @@ export function DemoStage() {
     try {
       await signIn("/demo/session", { role: "RESTAURANT", restaurant_id: restaurant });
       for (const role of ["CUSTOMER", "RIDER", "ADMIN"] as const)
-        if (fresh || !tokenOf(role)) await signIn("/demo/session", { role });
-      if (!localStorage.getItem("tomato-live:address"))
-        localStorage.setItem(
-          "tomato-live:address",
-          JSON.stringify({ address: "Flat 402, Lotus Heights, King Koti", lat: 17.3925, lng: 78.488 }),
-        );
+        if (fresh || !(await freshToken(role))) await signIn("/demo/session", { role });
+      const saved = await api<{ addresses: Address[] }>("CUSTOMER", "/customer/addresses");
+      if (!saved.addresses.length)
+        await api("CUSTOMER", "/customer/addresses", {
+          body: { label: "Home", address: "Flat 402, Lotus Heights, King Koti", lat: 17.3925, lng: 78.488 },
+        });
       setKitchen(restaurant);
       setRun((n) => n + 1);
     } catch (e) {

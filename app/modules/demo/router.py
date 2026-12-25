@@ -1,20 +1,19 @@
 """One-click demo sign-in. Mounted only when ENABLE_DEMO=true, because it hands out accounts."""
 
 import uuid
-from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.api.types import errors
-from app.config import get_settings
 from app.errors import NotFoundError
 from app.infrastructure.database import transaction
 from app.models import MenuItem, Restaurant, Rider, User
-from app.modules.auth.schemas import AuthUser, TokenResponse
-from app.modules.auth.security import create_token
+from app.modules.auth import sessions
+from app.modules.auth.router import Device, Finish, count_address
+from app.modules.auth.schemas import TokenResponse
 from app.modules.demo.data import CENTRE, RESTAURANTS
 
 router = APIRouter(prefix="/api/demo", tags=["demo"])
@@ -56,17 +55,34 @@ def demo() -> Demo:
     )
 
 
-@router.post("/session", summary="Sign in to a demo account", responses=errors(404))
-def demo_session(body: DemoSession) -> TokenResponse:
+@router.post(
+    "/session",
+    summary="Sign in to a demo account",
+    dependencies=[Depends(count_address)],
+    responses=errors(404, 429),
+)
+def demo_session(body: DemoSession, finish: Finish, device: Device) -> TokenResponse:
     """Customers and riders are new each time. Restaurants and the admin are shared."""
     seed()
     with transaction() as session:
         if body.role in ("CUSTOMER", "RIDER"):
-            user = User(email=f"{body.role.lower()}-{uuid.uuid4()}@{DOMAIN}", role=body.role)
+            user = User(
+                email=f"{body.role.lower()}-{uuid.uuid4()}@{DOMAIN}",
+                role=body.role,
+                full_name="Asha Rao" if body.role == "CUSTOMER" else "Imran Khan",
+            )
             session.add(user)
             session.flush()
             if body.role == "RIDER":
-                session.add(Rider(user_id=user.id, capacity=2))
+                session.add(
+                    Rider(
+                        user_id=user.id,
+                        capacity=2,
+                        vehicle_type="SCOOTER",
+                        approval_status="APPROVED",
+                        is_enabled=True,
+                    )
+                )
         else:
             query = select(User).where(User.email.like(f"%@{DOMAIN}"), User.role == body.role)
             if body.role == "RESTAURANT":
@@ -77,13 +93,11 @@ def demo_session(body: DemoSession) -> TokenResponse:
             if found is None:
                 raise NotFoundError("Demo restaurant not found")
             user = found
-        user_id, role = user.id, user.role
-    lifetime = timedelta(minutes=get_settings().eval_token_expire_minutes)
-    return TokenResponse(
-        access_token=create_token(user_id, role, lifetime),
-        expires_in=int(lifetime.total_seconds()),
-        user=AuthUser(id=user_id, role=role),
-    )
+            if user.role == "ADMIN":
+                # Anyone can open this account, so it must not control who else is staff.
+                user.staff_role = "OPERATIONS"
+        result = sessions.start(session, user, device)
+    return finish(result)
 
 
 def seed() -> None:
@@ -96,13 +110,21 @@ def seed() -> None:
         if session.scalar(select(User.id).where(User.email == admin)):
             return
         # No password hash, so these accounts can only be reached through this module.
-        session.add(User(email=admin, role="ADMIN"))
+        session.add(
+            User(email=admin, role="ADMIN", staff_role="OPERATIONS", full_name="Demo staff")
+        )
         for number, (name, address, lat, lng, menu) in enumerate(RESTAURANTS, start=1):
             owner = User(email=f"restaurant-{number:02}@{DOMAIN}", role="RESTAURANT")
             session.add(owner)
             session.flush()
             restaurant = Restaurant(
-                user_id=owner.id, name=name, address_text=address, latitude=lat, longitude=lng
+                user_id=owner.id,
+                name=name,
+                address_text=address,
+                latitude=lat,
+                longitude=lng,
+                approval_status="APPROVED",
+                is_active=True,
             )
             session.add(restaurant)
             session.flush()

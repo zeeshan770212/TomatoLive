@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,52 +17,30 @@ from app.config import get_settings
 from app.infrastructure.database import transaction
 from app.main import create_app
 from app.models import Payment, Restaurant, User
+from app.modules.auth.security import create_token
 from app.modules.dispatch.engine import dispatch
 from tests.helpers import NEAR, bearer, code
 from tests.integration.conftest import Shop
 
-PLACE = {"name": "Corner Cafe", "address": "1 Lake Road", **NEAR}
 
-
-def register(shop: Shop, role: str | None = None, **extra: Any) -> Any:
-    body = {"email": f"{uuid.uuid4()}@example.test", "password": "long-enough-1", **extra}
-    if role:
-        body["role"] = role
-    return shop.api.client.post("/api/auth/register", json=body)
-
-
-def signed_up(shop: Shop, role: str, **extra: Any) -> dict[str, Any]:
-    response = register(shop, role, **extra)
-    assert response.status_code == 201, response.text
-    actor = {"token": response.json()["access_token"]}
-    me = shop.api.get("/api/auth/me", actor).json()
-    return actor | {"id": me["rider_id"] or me["restaurant_id"] or me["id"], "me": me}
-
-
-def test_each_role_can_sign_up(shop: Shop) -> None:
-    assert signed_up(shop, "CUSTOMER")["me"]["role"] == "CUSTOMER"
-    assert register(shop).json()["user"]["role"] == "CUSTOMER"
-    owner = signed_up(shop, "RESTAURANT", restaurant=PLACE)
-    assert owner["me"]["restaurant"] == PLACE
-    assert signed_up(shop, "RIDER")["me"]["rider_id"]
-
-
-@pytest.mark.parametrize(
-    ("role", "extra"),
-    [("ADMIN", {}), ("RESTAURANT", {}), ("RIDER", {"restaurant": PLACE})],
-)
-def test_bad_sign_ups_are_refused(shop: Shop, role: str, extra: dict[str, Any]) -> None:
-    assert register(shop, role, **extra).status_code == 422
-
-
-def test_a_taken_email_leaves_no_restaurant_behind(shop: Shop) -> None:
-    body = {"email": "a@example.test", "password": "long-enough-1"}
-    client = shop.api.client
-    assert client.post("/api/auth/register", json=body).status_code == 201
-    again = body | {"role": "RESTAURANT", "restaurant": PLACE}
-    assert client.post("/api/auth/register", json=again).status_code == 409
+def approved_restaurant(shop: Shop) -> dict[str, Any]:
     with transaction() as session:
-        assert session.scalar(select(Restaurant).where(Restaurant.name == PLACE["name"])) is None
+        user = User(email="owner@example.test", role="RESTAURANT")
+        session.add(user)
+        session.flush()
+        restaurant = Restaurant(
+            user_id=user.id,
+            name="Corner Cafe",
+            address_text="1 Lake Road",
+            latitude=NEAR["lat"],
+            longitude=NEAR["lng"],
+            approval_status="APPROVED",
+            is_active=True,
+        )
+        session.add(restaurant)
+        session.flush()
+        token = create_token(user.id, "RESTAURANT", timedelta(minutes=5))
+        return {"id": str(restaurant.id), "token": token}
 
 
 def menu(shop: Shop, owner: dict[str, Any], method: str, path: str = "", **body: Any) -> Any:
@@ -75,7 +54,7 @@ def test_a_restaurant_appears_once_it_has_a_menu(shop: Shop) -> None:
         items: list[dict[str, Any]] = response.json()["restaurants"]
         return items
 
-    owner = signed_up(shop, "RESTAURANT", restaurant=PLACE)
+    owner = approved_restaurant(shop)
     assert listed() == []  # nor are the evaluation hook's restaurants shown
     added = menu(shop, owner, "POST", name="Soup", price=99.5)
     assert added.status_code == 201, added.text
@@ -212,7 +191,7 @@ def test_the_operations_overview(shop: Shop) -> None:
 @pytest.fixture
 def demo(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(get_settings(), "enable_demo", True)
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="https://testserver") as client:
         yield client
 
 

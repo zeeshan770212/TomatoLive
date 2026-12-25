@@ -59,6 +59,11 @@ celery_app.conf.update(
             "schedule": 60.0,
             "options": {"expires": 30},
         },
+        "clean-up-sign-ins": {
+            "task": "auth.cleanup",
+            "schedule": 3600.0,
+            "options": {"expires": 600},
+        },
         "sweep-offline-riders": {
             "task": "locations.sweep",
             "schedule": float(settings.rider_location_sweep_interval_seconds),

@@ -31,6 +31,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 ROLES = ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN")
+STAFF_ROLES = ("SUPPORT", "OPERATIONS", "SUPER_ADMIN")
+APPROVAL_STATUSES = ("PENDING", "APPROVED", "REJECTED", "SUSPENDED")
+VEHICLE_TYPES = ("BICYCLE", "SCOOTER", "MOTORCYCLE", "ELECTRIC")
+CODE_PURPOSES = ("SIGN_IN", "REGISTER", "RESET_PASSWORD")
 ORDER_STATUSES = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
 PAYMENT_STATUSES = ("PENDING", "SUCCEEDED", "FAILED", "REFUNDED")
 WEBHOOK_STATUSES = ("PROCESSED", "IGNORED", "FAILED")
@@ -93,12 +97,17 @@ class User(Base):
         CheckConstraint("email IS NOT NULL OR phone IS NOT NULL", name="has_contact"),
         _one_of("role", ROLES),
         Index(
-            "uq_users_email_lower",
+            "uq_users_email_role",
             text("lower(email)"),
+            "role",
             unique=True,
             postgresql_where=text("email IS NOT NULL"),
         ),
-        Index("uq_users_phone", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
+        # Set for staff, and only for staff.
+        CheckConstraint("(role = 'ADMIN') = (staff_role IS NOT NULL)", name="staff_have_a_role"),
+        CheckConstraint(
+            f"staff_role IS NULL OR {_in('staff_role', STAFF_ROLES)}", name="staff_role_valid"
+        ),
     )
 
     id: Mapped[Id]
@@ -106,14 +115,34 @@ class User(Base):
     phone: Mapped[str | None] = mapped_column(String(32))
     password_hash: Mapped[str | None] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(20))
+    staff_role: Mapped[str | None] = mapped_column(String(20))
+    full_name: Mapped[str | None] = mapped_column(String(120))
+    totp_secret: Mapped[str | None] = mapped_column(Text)  # encrypted
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[Now]
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
 
 
-class Restaurant(Base):
+class Reviewed:
+    """A business that staff must approve before it can trade."""
+
+    approval_status: Mapped[str] = mapped_column(String(20), server_default="PENDING")
+    review_note: Mapped[str | None] = mapped_column(Text)
+    submitted_at: Mapped[Now]
+    reviewed_at: Mapped[datetime | None]
+    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    licence_number: Mapped[str | None] = mapped_column(String(40))
+
+
+class Restaurant(Reviewed, Base):
     __tablename__ = "restaurants"
-    __table_args__ = (_coordinates("latitude", "longitude"),)
+    __table_args__ = (
+        _coordinates("latitude", "longitude"),
+        _one_of("approval_status", APPROVAL_STATUSES),
+        CheckConstraint("NOT is_active OR approval_status = 'APPROVED'", name="approved_to_trade"),
+        Index("ix_restaurants_approval", "approval_status", "submitted_at"),
+    )
 
     id: Mapped[Id]
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
@@ -121,25 +150,35 @@ class Restaurant(Base):
     address_text: Mapped[str] = mapped_column(Text)
     latitude: Mapped[float]
     longitude: Mapped[float]
-    is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+    tax_number: Mapped[str | None] = mapped_column(String(20))
+    is_active: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[Now]
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
 
 
-class Rider(Base):
+class Rider(Reviewed, Base):
     __tablename__ = "riders"
     __table_args__ = (
         CheckConstraint("capacity > 0", name="capacity_positive"),
         CheckConstraint(
             "active_order_count >= 0 AND active_order_count <= capacity", name="within_capacity"
         ),
+        _one_of("approval_status", APPROVAL_STATUSES),
+        CheckConstraint("NOT is_enabled OR approval_status = 'APPROVED'", name="approved_to_trade"),
+        CheckConstraint(
+            f"vehicle_type IS NULL OR {_in('vehicle_type', VEHICLE_TYPES)}",
+            name="vehicle_type_valid",
+        ),
+        Index("ix_riders_approval", "approval_status", "submitted_at"),
     )
 
     id: Mapped[Id]
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
     capacity: Mapped[int] = mapped_column(SmallInteger)
     active_order_count: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
-    is_enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    vehicle_type: Mapped[str | None] = mapped_column(String(20))
+    vehicle_number: Mapped[str | None] = mapped_column(String(20))
+    is_enabled: Mapped[bool] = mapped_column(server_default=text("false"))
     is_accepting_orders: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[Now]
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
@@ -478,3 +517,74 @@ class DelayAssessment(Base):
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[Now]
+
+
+class AuthSession(Base):
+    """One signed-in device. Refresh tokens are stored only as hashes."""
+
+    __tablename__ = "auth_sessions"
+    __table_args__ = (Index("ix_auth_sessions_user", "user_id", text("last_used_at DESC")),)
+
+    id: Mapped[Id]
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    token_hash: Mapped[str] = mapped_column(CHAR(64))
+    previous_token_hash: Mapped[str | None] = mapped_column(CHAR(64))
+    device: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[Now]
+    last_used_at: Mapped[Now]
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+
+
+class AuthCode(Base):
+    """A one-time code sent by email, and what happens when it is confirmed."""
+
+    __tablename__ = "auth_codes"
+    __table_args__ = (
+        _one_of("purpose", CODE_PURPOSES),
+        _one_of("role", ROLES),
+        Index("ix_auth_codes_email_created", "email", "role", "created_at"),
+    )
+
+    id: Mapped[Id]
+    purpose: Mapped[str] = mapped_column(String(20))
+    role: Mapped[str] = mapped_column(String(20))
+    email: Mapped[str] = mapped_column(String(320))
+    code_hash: Mapped[str] = mapped_column(CHAR(64))
+    details: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    tries: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    created_at: Mapped[Now]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+
+
+class CustomerAddress(Base):
+    __tablename__ = "customer_addresses"
+    __table_args__ = (
+        _coordinates("latitude", "longitude"),
+        Index("ix_customer_addresses_user", "user_id", "created_at"),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    label: Mapped[str] = mapped_column(String(40))
+    address_text: Mapped[str] = mapped_column(Text)
+    latitude: Mapped[float]
+    longitude: Mapped[float]
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class AuditEntry(Base):
+    """What staff did. A trigger refuses updates and deletes."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_log_time", text("occurred_at DESC")),)
+
+    id: Mapped[Id]
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(60))
+    subject_type: Mapped[str] = mapped_column(String(30))
+    subject_id: Mapped[uuid.UUID]
+    details: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    occurred_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())

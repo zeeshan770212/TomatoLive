@@ -60,6 +60,33 @@ def configure_logging(service: str, level: str) -> None:
         logger.propagate = True
 
 
+_CONTENT_POLICY = "; ".join(
+    (
+        "default-src 'self'",
+        "img-src 'self' data: https://tile.openstreetmap.org",
+        "style-src 'self' 'unsafe-inline'",  # the map positions its markers with inline styles
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'self'",  # the demo page shows the apps side by side
+    )
+)
+
+
+def security_headers(path: str, scheme: str) -> list[tuple[str, str]]:
+    headers = [
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "strict-origin-when-cross-origin"),
+        ("Permissions-Policy", "geolocation=(self), camera=(), microphone=()"),
+    ]
+    # The API documentation page loads its scripts from a CDN.
+    if not path.startswith(("/docs", "/redoc")):
+        headers.append(("Content-Security-Policy", _CONTENT_POLICY))
+    if scheme == "https":
+        headers.append(("Strict-Transport-Security", "max-age=31536000"))
+    return headers
+
+
 class RequestContextMiddleware:
     """Pure ASGI middleware, so streamed SSE responses are never buffered."""
 
@@ -83,7 +110,10 @@ class RequestContextMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
-                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+                for name, value in security_headers(scope["path"], scope["scheme"]):
+                    headers.setdefault(name, value)
             await send(message)
 
         try:

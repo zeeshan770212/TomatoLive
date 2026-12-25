@@ -125,7 +125,7 @@ def test_disabled_riders_stop_within_the_cache_lifetime(shop: Shop, change: Any)
     model, column = change
     with transaction() as session:
         session.execute(update(model).values({column: False}))
-    key = next(k for k in get_redis().scan_iter(auth_active_key("*")))
+    key = next(k for k in get_redis().scan_iter(auth_active_key("*", "*")))
     assert 0 < get_redis().ttl(key) <= 30
     get_redis().delete(key)  # what expiry does
     assert ping(shop, HERE).status_code == 403

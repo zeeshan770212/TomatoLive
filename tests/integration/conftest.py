@@ -93,9 +93,18 @@ def make_world() -> Callable[..., World]:
             session.add_all([customer, owner, *rider_users])
             session.flush()
             restaurant = Restaurant(
-                user_id=owner.id, name="R", address_text="A", latitude=17.385, longitude=78.4867
+                user_id=owner.id,
+                name="R",
+                address_text="A",
+                latitude=17.385,
+                longitude=78.4867,
+                approval_status="APPROVED",
+                is_active=True,
             )
-            rider_rows = [Rider(user_id=u.id, capacity=capacity) for u in rider_users]
+            rider_rows = [
+                Rider(user_id=u.id, capacity=capacity, approval_status="APPROVED", is_enabled=True)
+                for u in rider_users
+            ]
             session.add_all([restaurant, *rider_rows])
             session.flush()
             order_rows = [new_order(customer.id, restaurant.id) for _ in range(orders)]
@@ -113,8 +122,22 @@ def make_world() -> Callable[..., World]:
 
 @pytest.fixture
 def api() -> Iterator[Api]:
-    with TestClient(create_app()) as client:
+    # HTTPS, because the session cookie is only sent over a secure connection.
+    with TestClient(create_app(), base_url="https://testserver") as client:
         yield Api(client)
+
+
+@pytest.fixture(autouse=True)
+def inbox(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
+    """Every email sent during the test: recipient, subject, body."""
+    sent: list[tuple[str, str, str]] = []
+
+    def keep(to: str, subject: str, body: str) -> None:
+        sent.append((to, subject, body))
+
+    monkeypatch.setattr("app.modules.auth.router.send_email", keep)
+    monkeypatch.setattr("app.modules.staff.router.send_email", keep)
+    return sent
 
 
 @dataclass
@@ -169,7 +192,7 @@ class Shop:
 def shop(api: Api) -> Shop:
     actors = api.actors(riders=2, restaurants=2, customers=2)
     with transaction() as session:
-        admin = User(email="admin@example.test", role="ADMIN")
+        admin = User(email="admin@example.test", role="ADMIN", staff_role="SUPER_ADMIN")
         session.add(admin)
         session.flush()
         token = create_token(admin.id, "ADMIN", timedelta(minutes=5))

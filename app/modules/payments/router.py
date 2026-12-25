@@ -18,6 +18,7 @@ from app.modules.payments.schemas import (
 from app.modules.payments.service import process_event
 
 router = APIRouter(prefix="/api/payments", tags=["payments"])
+checkout_router = APIRouter(prefix="/api/payments", tags=["payments"])
 
 
 class CheckoutRequest(BaseModel):
@@ -71,7 +72,9 @@ def webhook(
     return process_event(parse_event(body), body, signed_at)
 
 
-@router.post("/checkout", summary="Pay for an order (mock)", responses=errors(401, 403, 404, 409))
+@checkout_router.post(
+    "/checkout", summary="Pay for an order (mock)", responses=errors(401, 403, 404, 409)
+)
 def pay(body: CheckoutRequest, customer: CurrentCustomer) -> PaymentWebhookResponse:
     """Stands in for the mock provider's payment page. No money moves: the server signs a
     `payment.succeeded` event and handles it exactly like one sent to the webhook.

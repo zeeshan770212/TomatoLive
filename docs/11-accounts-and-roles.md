@@ -1,0 +1,146 @@
+# 11. Accounts and Roles: Implementation Plan
+
+This is the detailed plan for Phase 1 of [Document 10](10-product-plan.md): four kinds of user, each
+with its own way in, its own steps before it can work, and its own functions. The assignment's
+endpoints and test hooks do not change.
+
+## 1. Four separate front doors
+
+An account belongs to one door. The same email can be used at several, as separate accounts, because
+a rider also orders dinner. A session from one door never works at another.
+
+| | Customer | Restaurant | Rider | Staff |
+|---|---|---|---|---|
+| Page | `/customer` | `/restaurant` | `/rider` | `/ops` |
+| Who can join | Anyone | Anyone may apply | Anyone may apply | Invited by a super admin |
+| Sign in with | Code sent by email, no password | Email and password | Email and password | Password, then an authenticator app |
+| Before working | Nothing | Confirm email, send business details, be approved | Confirm email, send vehicle details, be approved | Set a password and link the app |
+| Devices | Any number | Any number | One; signing in on a new phone signs out the old | Any number |
+| Session length without use | 30 days | 30 days | 30 days | 12 hours |
+
+## 2. What each role can do
+
+| Role | Functions in this phase |
+|---|---|
+| Customer | Profile, saved addresses, order, pay, track, support, see and sign out devices |
+| Restaurant | Apply, fix and resend a rejected application, prepare the menu while waiting, take orders once approved |
+| Rider | Apply, fix and resend, go online and take offers once approved |
+| Staff: support | See operations, look up accounts and applications |
+| Staff: operations | Also approve, reject, suspend, block customers, override an order |
+| Staff: super admin | Also invite staff, change their access, reset their second step, read the audit log |
+
+## 3. Onboarding states
+
+```text
+                 +----------- resubmit ------------+
+                 v                                 |
+(no profile) -> PENDING -- approve --> APPROVED    |
+                 |                      |   ^      |
+                 +-- reject --> REJECTED-+   |------+
+                                        |   |
+                                 suspend|   |reinstate
+                                        v   |
+                                     SUSPENDED
+```
+
+A restaurant's `is_active` and a rider's `is_enabled` already decide whether they can trade, and
+dispatch, ordering, and pings already check them. A database constraint allows them to be true only
+when the status is `APPROVED`, so no code path can let an unapproved business trade. Test-hook and
+demo actors are created approved.
+
+## 4. Sessions
+
+- **Access token:** a JWT for 15 minutes, held only in the page's memory. It names its session, and
+  every request checks that the session is still open, so signing out works at once. Location pings
+  check at most every 30 seconds.
+- **Refresh token:** random, stored as a hash, sent in an `HttpOnly`, `SameSite=Strict`, `Secure`
+  cookie (not `Secure` on localhost) with one cookie per door. It changes at every use. Using an old
+  one closes the session, because two holders means one is a thief. The previous token is tolerated
+  for 30 seconds, for two tabs refreshing together.
+- **Closed when:** the user signs out, the password changes or is reset, the account is blocked, or
+  a rider signs in elsewhere.
+
+## 5. Codes, passwords, and the second step
+
+- Codes have 6 digits, live 10 minutes, allow 5 tries, and work once. Only a keyed hash is stored.
+- Each request for a code returns a `request_id`, which must come back with the code. A stranger who
+  registers someone's email therefore cannot have their own password confirmed by the owner's code.
+- No partner account exists until its email is confirmed.
+- Registering, resetting, and signing in give the same answer whether or not the account exists.
+- Passwords are at least 10 characters, hashed with Argon2id.
+- The staff second step is a standard 30-second authenticator code. Its secret is encrypted in the
+  database, and a code cannot be used twice.
+
+## 6. Limits
+
+| Limit | Value |
+|---|---|
+| Sign-in requests from one address | 30 a minute |
+| Codes for one email at one door | 5 an hour, 20 a day |
+| Wrong passwords for one account | 10 in 15 minutes, then wait |
+| Everything else | Document 06, Section 21.1 |
+
+If Redis is down, ordinary requests are allowed, but sign-in is refused, because guesses could not
+be counted. Tokens from the evaluation hook get ten times the ordinary limits.
+
+## 7. Data
+
+| Table | Change |
+|---|---|
+| `users` | Name, staff role, encrypted second-step secret; email unique per role; phone no longer unique |
+| `restaurants`, `riders` | Approval status, licence and tax or vehicle details, reviewer, note |
+| `auth_sessions` | New: hashed refresh token, device, last use, expiry, revocation |
+| `auth_codes` | New: hashed code, purpose, tries, details waiting for confirmation |
+| `customer_addresses` | New |
+| `audit_log` | New: staff actions; the database refuses updates and deletes |
+
+Existing restaurants and riders become `APPROVED`, and existing admins become super admins.
+
+## 8. Endpoints
+
+| Path under `/api` | For |
+|---|---|
+| `POST /auth/customer/code`, `/auth/customer/verify` | Customer sign-in and sign-up |
+| `POST /auth/{restaurant,rider}/register`, `/confirm`, `/login` | Partner accounts |
+| `POST /auth/{restaurant,rider,staff}/forgot-password`, `/reset-password` | Passwords |
+| `POST /auth/staff/login`, `/auth/staff/two-step` | Staff sign-in |
+| `POST /auth/refresh`, `/auth/logout` | Sessions |
+| `GET`, `PATCH /auth/me`; `POST /auth/change-password` | Own account |
+| `GET /auth/sessions`; `DELETE /auth/sessions/{id}`; `POST /auth/sessions/close-others` | Devices |
+| `GET`, `POST /customer/addresses`; `PUT`, `DELETE /customer/addresses/{id}` | Addresses |
+| `GET`, `PUT /restaurant/application`, `/rider/application` | Onboarding |
+| `GET /staff/applications`; `POST /staff/applications/{kind}/{id}` | Approvals |
+| `GET /staff/customers`; `POST /staff/customers/{id}/block`, `/unblock` | Customers |
+| `GET`, `POST /staff/team`; `PATCH /staff/team/{id}`; `POST /staff/team/{id}/reset-two-step` | Staff |
+| `GET /staff/audit` | Audit log |
+
+`POST /api/auth/register` and `/api/auth/login` are replaced. They were never part of the
+assignment's contract.
+
+## 9. Also closed in this phase
+
+- The mock Pay button's endpoint is not mounted when `APP_ENV=production`.
+- Every page gets a content security policy and the usual protective headers.
+- The general rate limits of Document 06 are enforced.
+
+## 10. Email
+
+`EMAIL_PROVIDER=smtp` sends through any SMTP service. Compose includes Mailpit, a local inbox at
+<http://localhost:8025> that shows every email and delivers none. `EMAIL_PROVIDER=log` writes them
+to the log, for development without Compose. Production requires SMTP with TLS.
+
+## 11. Tests that decide it is done
+
+1. Each door's whole journey, and each door's session refused at the other three.
+2. Every route called by every wrong role and with no token, generated from the route list, so a
+   new route cannot be forgotten.
+3. Codes: wrong, expired, reused, guessed, and confirmed with someone else's request.
+4. Sessions: rotation, theft, sign-out, password reset, two tabs at once.
+5. Unapproved, rejected, and suspended partners cannot trade, also by direct database writes.
+6. Each staff level refused what is above it.
+
+## 12. Not in this phase
+
+Document photos (they need file storage, chosen with hosting), SMS codes, bank details and payouts,
+staff logins inside one restaurant, declining an order, and deleting an account. Licence numbers are
+collected but checked by a person, not against a government register.

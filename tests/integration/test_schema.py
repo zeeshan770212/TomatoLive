@@ -75,7 +75,7 @@ def test_invalid_rows_are_rejected(make_world: MakeWorld) -> None:
 
 def test_email_is_unique_ignoring_case(make_world: MakeWorld) -> None:
     rejected(
-        "uq_users_email_lower",
+        "uq_users_email_role",
         User(email="Same@example.test", role="CUSTOMER"),
         User(email="same@example.test", role="CUSTOMER"),
     )

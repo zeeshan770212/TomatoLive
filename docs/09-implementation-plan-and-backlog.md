@@ -231,6 +231,8 @@ Goal: create a reproducible Python project and a minimal application that can be
 - Stack traces and secrets are never returned to clients.
 - Logs include request/task correlation and process/service identity.
 
+**Accounts and roles status (2026-12-25): built, tested locally.** [Document 11](11-accounts-and-roles.md) is implemented, which also completes IMP-048 except for its 300-order run. 507 tests pass on macOS and Linux. One of them calls every route as every wrong role and without a token, from the generated route list. Eighteen deliberate bugs were planted, such as reusable codes and tolerated stolen tokens; 17 were caught, and a strengthened test catches the last. In a browser, a customer, a restaurant, and a rider signed up separately, staff approved the last two, and one order went from basket to delivered between them. The screens have no automated tests.
+
 ### WP-1 — Infrastructure and database foundation
 
 Goal: establish real PostgreSQL and Redis access, schema migration discipline, and health checks.
@@ -274,6 +276,7 @@ Goal: establish real PostgreSQL and Redis access, schema migration discipline, a
 7. `0007_events_and_outbox.py`
 8. `0008_operations_support.py`
 9. `0009_constraint_and_index_review.py`
+10. `0010_accounts_and_approvals.py`
 
 **Acceptance criteria:**
 - `alembic upgrade head` builds the schema from an empty PostgreSQL database.
