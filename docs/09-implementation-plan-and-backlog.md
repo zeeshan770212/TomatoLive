@@ -127,7 +127,14 @@ Some tasks can proceed in parallel after their prerequisites are stable. The dep
 
 **Phase A status (2026-12-25): exit gate met locally.** Lint, type checks, 24 unit tests, and 18 integration tests pass against PostgreSQL 17 and Redis 7.4. The Compose stack starts from empty volumes with the API, worker, and scheduler healthy, and `/health/ready` returns 200. With Redis stopped it returns 503, and it recovers when Redis returns.
 
-- [ ] CI on GitHub has not run; it needs the repository.
+CI passed on GitHub on its first run.
+
+**Phase B status (2026-12-25): exit gate met locally.** 167 unit and 97 integration tests pass, including concurrent retries of one order, one payment event, one delivery, and pickup racing cancellation. Eleven deliberate bugs, such as removing row locks or the signature check, each made a test fail. On the Compose stack in evaluation mode, 300 concurrent orders reached `READY` with one payment and one `ORDER_READY` event each.
+
+Left for later phases by design:
+
+- [ ] `ORDER_READY` events are stored in the outbox but not yet published (WP-4).
+- [ ] Ownership tests for rider location and offers, which need those endpoints (WP-5, WP-6). Pickup and delivery are tested with an assignment inserted directly.
 
 ### WP-0 — Repository and engineering foundation
 

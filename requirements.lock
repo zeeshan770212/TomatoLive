@@ -12,10 +12,16 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
+argon2-cffi==25.1.0
+    # via tomato-live (pyproject.toml)
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
 billiard==4.3.2
     # via celery
 celery==5.7.0
     # via tomato-live (pyproject.toml)
+cffi==2.1.1
+    # via argon2-cffi-bindings
 click==8.5.1
     # via
     #   celery
@@ -55,6 +61,8 @@ psycopg==3.3.11
     # via tomato-live (pyproject.toml)
 psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   tomato-live (pyproject.toml)
@@ -63,6 +71,8 @@ pydantic==2.14.4
 pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
+    # via tomato-live (pyproject.toml)
+pyjwt==2.15.1
     # via tomato-live (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via celery

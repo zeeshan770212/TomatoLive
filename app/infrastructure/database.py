@@ -44,12 +44,6 @@ def transaction() -> Iterator[Session]:
         yield session
 
 
-def get_session() -> Iterator[Session]:
-    """Request-scoped session. Anything the service did not commit is rolled back."""
-    with _session_factory()() as session:
-        yield session
-
-
 def run_in_transaction[T](work: Callable[[Session], T], attempts: int = 3) -> T:
     """Run `work` in one transaction, replaying it on deadlock or serialization failure.
 

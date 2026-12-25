@@ -1,0 +1,90 @@
+import logging
+import re
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Header
+from fastapi.responses import JSONResponse
+
+from app.api.types import errors
+from app.errors import BadRequestError, InvalidInputError
+from app.infrastructure.database import transaction
+from app.models import Order
+from app.modules.auth.dependencies import CurrentCustomer, CurrentUser
+from app.modules.orders import creation, transitions
+from app.modules.orders.access import check_access, order_not_found
+from app.modules.orders.schemas import (
+    CreateOrderRequest,
+    OrderResponse,
+    UpdateOrderStatusRequest,
+)
+from app.modules.orders.view import order_response
+
+router = APIRouter(prefix="/api/orders", tags=["orders"])
+logger = logging.getLogger(__name__)
+
+_KEY = re.compile(r"[\x21-\x7e]{1,128}")
+
+
+@router.post(
+    "",
+    status_code=201,
+    response_model=OrderResponse,
+    summary="Create an order",
+    responses=errors(400, 401, 403, 409),
+)
+def create_order(
+    body: CreateOrderRequest,
+    customer: CurrentCustomer,
+    idempotency_key: Annotated[
+        str | None,
+        Header(description="Required. 1 to 128 visible ASCII characters, unique per order."),
+    ] = None,
+) -> JSONResponse:
+    """The order starts as `PLACED` with payment `PENDING`. Prices come from the menu.
+
+    Repeating a request with the same key returns the original response. Reusing the key for a
+    different request returns `409 IDEMPOTENCY_CONFLICT`.
+    """
+    key = (idempotency_key or "").strip()
+    if not key:
+        raise BadRequestError(
+            "The Idempotency-Key header is required", code="IDEMPOTENCY_KEY_REQUIRED"
+        )
+    if not _KEY.fullmatch(key):
+        raise InvalidInputError("Idempotency-Key must be 1 to 128 visible ASCII characters")
+    status, response = creation.create_order(customer.user_id, key, body)
+    return JSONResponse(response, status)
+
+
+@router.get("/{order_id}", summary="Read an order", responses=errors(401, 403, 404))
+def get_order(order_id: uuid.UUID, user: CurrentUser) -> OrderResponse:
+    """Visible to its customer, its restaurant, its assigned rider, and admins."""
+    with transaction() as session:
+        order = session.get(Order, order_id)
+        if order is None:
+            raise order_not_found()
+        check_access(session, user, order)
+        if user.role == "ADMIN":
+            logger.info(
+                "audit.admin_order_read",
+                extra={"admin_user_id": user.user_id, "order_id": order_id},
+            )
+        return order_response(session, order, user.role)
+
+
+@router.post(
+    "/{order_id}/status",
+    summary="Change an order's status",
+    responses=errors(401, 403, 404, 409),
+)
+def update_status(
+    order_id: uuid.UUID, body: UpdateOrderStatusRequest, user: CurrentUser
+) -> OrderResponse:
+    """`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`.
+
+    The restaurant accepts (after payment) and marks ready; the assigned rider picks up and
+    delivers. Customers may cancel while `PLACED`; restaurants while `ACCEPTED` or `READY`.
+    Repeating the current status returns the order unchanged.
+    """
+    return transitions.change_status(user, order_id, body.status, body.reason)

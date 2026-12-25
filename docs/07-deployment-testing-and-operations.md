@@ -193,26 +193,14 @@ tomato-live/
 ├── app/
 │   ├── main.py
 │   ├── config.py
-│   ├── api/
-│   ├── modules/
-│   │   ├── auth/
-│   │   ├── users/
-│   │   ├── orders/
-│   │   ├── payments/
-│   │   ├── riders/
-│   │   ├── locations/
-│   │   ├── dispatch/
-│   │   ├── tracking/
-│   │   └── support/
-│   ├── infrastructure/
-│   │   ├── database.py
-│   │   ├── redis.py
-│   │   ├── celery.py
-│   │   ├── outbox.py
-│   │   └── observability.py
-│   ├── workers/
-│   ├── common/
-│   └── schemas/
+│   ├── errors.py
+│   ├── models.py
+│   ├── observability.py
+│   ├── api/               # health checks, shared field types
+│   ├── modules/           # auth, catalog, orders, payments, locations, evaluation;
+│   │                      # dispatch, tracking, support to come
+│   ├── infrastructure/    # database, locks, outbox, redis
+│   └── workers/
 ├── migrations/
 │   ├── env.py
 │   └── versions/

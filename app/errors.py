@@ -68,6 +68,10 @@ class ConflictError(AppError):
     status, code = 409, "CONFLICT"
 
 
+class PayloadTooLargeError(AppError):
+    status, code = 413, "PAYLOAD_TOO_LARGE"
+
+
 class InvalidInputError(AppError):
     status, code = 422, "VALIDATION_ERROR"
 

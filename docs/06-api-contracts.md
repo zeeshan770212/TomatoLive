@@ -325,6 +325,8 @@ FastAPI's default `detail` response must be replaced or normalized by a global e
 | `IDEMPOTENCY_KEY_REQUIRED` | 400 | Order creation omitted Idempotency-Key |
 | `IDEMPOTENCY_CONFLICT` | 409 | Same idempotency key used with a different request hash |
 | `INVALID_STATE_TRANSITION` | 409 | Requested order transition is illegal |
+| `EMAIL_ALREADY_REGISTERED` | 409 | Registration used an email that already has an account |
+| `PAYLOAD_TOO_LARGE` | 413 | Webhook body exceeds 64 KB |
 | `PAYMENT_REQUIRED` | 409 | Restaurant attempted acceptance before successful payment |
 | `PAYMENT_AMOUNT_MISMATCH` | 422 | Webhook amount does not match expected amount |
 | `INVALID_WEBHOOK_SIGNATURE` | 401 | HMAC signature is invalid |
@@ -449,7 +451,7 @@ The brief fixes this endpoint's path and header but not its body, and `/api/eval
 
 | Omitted or different | Treated as |
 |---|---|
-| `items` absent | One unit of the restaurant's default menu item |
+| `items` absent | One unit of the restaurant's default menu item, which is its cheapest available one |
 | Item without `menu_item_id` (for example `{"name", "quantity", "price"}`) | The default menu item at the given quantity; the client's price is ignored |
 | `delivery_address` absent | A fixed point about 1 km from the restaurant |
 | `delivery_address` given as `{lat, lng}` without `address` | Accepted with a placeholder address |
@@ -496,7 +498,7 @@ Additional non-sensitive fields may be added, but the required fields must not b
 |---|---:|---|
 | Missing Idempotency-Key | 400 | `IDEMPOTENCY_KEY_REQUIRED` |
 | Invalid payload | 422 | `VALIDATION_ERROR` |
-| Restaurant/menu item unavailable | 409 or 422 | `VALIDATION_ERROR` or a more specific stable code |
+| Restaurant/menu item unavailable | 422 | `VALIDATION_ERROR`, naming the field |
 | Same key, different payload | 409 | `IDEMPOTENCY_CONFLICT` |
 | Caller is not a customer | 403 | `FORBIDDEN` |
 | Database unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |
@@ -560,13 +562,7 @@ The order service must check the current state and the actor-specific authorizat
 
 **HTTP:** `200 OK`.
 
-```json
-{
-  "id": "<order-uuid>",
-  "status": "READY",
-  "updated_at": "2026-12-21T14:48:05Z"
-}
-```
+The body is the full order representation from Section 10.3, so it always includes `id`, `status`, and `total`.
 
 The status change, order event, and outbox event must commit atomically. For `READY`, the outbox event is consumed asynchronously by the dispatch worker; dispatch itself must not run inside the HTTP request.
 
@@ -586,8 +582,11 @@ A repeated request that asks for the already-current status should be handled co
 | Wrong role/resource owner | 403 | `FORBIDDEN` |
 | Payment not successful for acceptance | 409 | `PAYMENT_REQUIRED` |
 | Illegal transition | 409 | `INVALID_STATE_TRANSITION` |
-| Assigned rider mismatch | 403 or 409 | `FORBIDDEN` / `RIDER_UNAVAILABLE` |
+| Rider is not the assigned rider | 403 | `FORBIDDEN` |
+| Admin override with no assigned rider | 409 | `RIDER_UNAVAILABLE` |
 | Dependency unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |
+
+`403` means this role can never make the change, or the order is not the caller's. `409 INVALID_STATE_TRANSITION` means the change is illegal from the current status, including a customer cancelling after acceptance.
 
 ---
 
@@ -947,7 +946,8 @@ The evaluator may only require a successful 2xx response; these fields provide a
 | Signature mismatch | 401 | `INVALID_WEBHOOK_SIGNATURE` |
 | Timestamp invalid / outside tolerance | 401 | `WEBHOOK_TIMESTAMP_INVALID` |
 | Invalid JSON or required fields | 422 | `VALIDATION_ERROR` |
-| Unknown order/payment | 404 | `NOT_FOUND` or provider-safe equivalent |
+| Unknown order/payment | 404 | `ORDER_NOT_FOUND` |
+| Body larger than 64 KB | 413 | `PAYLOAD_TOO_LARGE` |
 | Amount mismatch | 422 | `PAYMENT_AMOUNT_MISMATCH` |
 | Database unavailable before commit | 503 | `DEPENDENCY_UNAVAILABLE` |
 

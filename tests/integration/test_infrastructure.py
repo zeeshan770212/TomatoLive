@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from app.infrastructure.database import get_session, run_in_transaction, transaction
+from app.infrastructure.database import run_in_transaction, transaction
 from app.infrastructure.locks import LockOrderError, RowLocks
 from app.infrastructure.redis import WORKER_HEARTBEAT, get_redis
 from app.main import app
@@ -37,16 +37,6 @@ def test_failed_transaction_leaves_nothing_behind() -> None:
         raise RuntimeError
     with transaction() as session:
         assert session.scalar(select(User)) is None
-
-
-def test_request_session_discards_uncommitted_work() -> None:
-    request = get_session()
-    session = next(request)
-    session.add(User(email="gone@example.test", role="CUSTOMER"))
-    session.flush()
-    request.close()
-    with transaction() as check:
-        assert check.scalar(select(User)) is None
 
 
 def test_deadlock_is_replayed_until_both_units_finish(make_world: MakeWorld) -> None:

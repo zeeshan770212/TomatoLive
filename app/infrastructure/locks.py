@@ -14,7 +14,15 @@ from enum import IntEnum
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
-from app.models import ACTIVE_ASSIGNMENT, Assignment, DispatchOffer, DispatchSession, Order, Rider
+from app.models import (
+    ACTIVE_ASSIGNMENT,
+    Assignment,
+    DispatchOffer,
+    DispatchSession,
+    Order,
+    Payment,
+    Rider,
+)
 
 
 class LockOrderError(RuntimeError):
@@ -23,10 +31,11 @@ class LockOrderError(RuntimeError):
 
 class _Rank(IntEnum):
     ORDER = 1
-    SESSION = 2
-    OFFER = 3
-    ASSIGNMENT = 4
-    RIDER = 5
+    PAYMENT = 2
+    SESSION = 3
+    OFFER = 4
+    ASSIGNMENT = 5
+    RIDER = 6
 
 
 class RowLocks:
@@ -36,6 +45,15 @@ class RowLocks:
 
     def order(self, order_id: uuid.UUID) -> Order | None:
         return self._one(_Rank.ORDER, select(Order).where(Order.id == order_id))
+
+    def pending_payment(self, order_id: uuid.UUID) -> Payment | None:
+        return self._one(
+            _Rank.PAYMENT,
+            select(Payment)
+            .where(Payment.order_id == order_id, Payment.status == "PENDING")
+            .order_by(Payment.created_at.desc())
+            .limit(1),
+        )
 
     def dispatch_session(self, order_id: uuid.UUID) -> DispatchSession | None:
         return self._one(

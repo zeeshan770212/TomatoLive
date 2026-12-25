@@ -2,10 +2,10 @@
 
 Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
 
-**Status:** Phase A (foundation) only. The app has configuration, the database schema, error
-handling, logging, metrics, and health checks. The order, payment, dispatch, tracking, and
-support endpoints are not built yet. The plan is in
-[Document 09](docs/09-implementation-plan-and-progress-tracker.md).
+**Status:** Phases A and B. Accounts, roles, menus, idempotent orders, the order state machine,
+and signed payment webhooks work. Rider location pings, dispatch, live tracking, and AI support
+are not built yet, so an order currently stops at `READY`. The plan is in
+[Document 09](docs/09-implementation-plan-and-backlog.md).
 
 ## Run it
 
@@ -25,6 +25,38 @@ docker compose up --build --wait
 
 One image runs four processes: `api`, `worker`, `scheduler`, and a one-shot `migrate` that
 finishes before the others start. PostgreSQL and Redis are not published to the host.
+
+## Try an order
+
+Set `ENABLE_EVAL_ENDPOINTS=true` in `.env` and restart, then run this with `jq` installed:
+
+```bash
+API=http://localhost:8000
+JSON='Content-Type: application/json'
+
+ACTORS=$(curl -s $API/api/eval/actors -H "$JSON" -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":17.385,"lng":78.4867},"rider_capacity":2}')
+CUSTOMER="Authorization: Bearer $(echo "$ACTORS" | jq -r '.customers[0].token')"
+RESTAURANT="Authorization: Bearer $(echo "$ACTORS" | jq -r '.restaurants[0].token')"
+RESTAURANT_ID=$(echo "$ACTORS" | jq -r '.restaurants[0].id')
+
+ORDER=$(curl -s $API/api/orders -H "$CUSTOMER" -H "$JSON" -H "Idempotency-Key: $(uuidgen)" -d "{\"restaurant_id\":\"$RESTAURANT_ID\"}")
+ORDER_ID=$(echo "$ORDER" | jq -r .id)
+
+# Pay: sign "<timestamp>.<body>" the way the payment provider does.
+T=$(date +%s)
+BODY="{\"id\":\"evt_$T\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\"$ORDER_ID\",\"amount\":$(echo "$ORDER" | jq .total)}}"
+SIGNATURE=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac whsec_aiopen_r2_test | sed 's/.*= *//')
+curl -s $API/api/payments/webhook -H "$JSON" -H "X-Signature: t=$T,v1=$SIGNATURE" -d "$BODY"
+
+curl -s $API/api/orders/$ORDER_ID/status -H "$RESTAURANT" -H "$JSON" -d '{"status":"ACCEPTED"}' | jq .status
+curl -s $API/api/orders/$ORDER_ID/status -H "$RESTAURANT" -H "$JSON" -d '{"status":"READY"}' | jq .status
+```
+
+Customers can register at `/api/auth/register`. To create an admin:
+
+```bash
+docker compose exec api python -m app.modules.auth.create_admin admin@example.com
+```
 
 ## Develop
 
@@ -59,7 +91,8 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/config.py` | Typed settings; startup fails on missing or unsafe values |
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
-| `app/infrastructure/` | Transactions, ordered row locks, Redis client and key names |
+| `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
+| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `evaluation` |
 | `app/workers/` | Celery app and tasks |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

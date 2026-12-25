@@ -22,6 +22,14 @@ anyio==4.16.0
     #   fastapi
     #   httpx
     #   starlette
+argon2-cffi==25.1.0
+    # via
+    #   -c requirements.lock
+    #   tomato-live (pyproject.toml)
+argon2-cffi-bindings==26.2.0
+    # via
+    #   -c requirements.lock
+    #   argon2-cffi
 ast-serialize==0.13.1
     # via mypy
 billiard==4.3.2
@@ -36,6 +44,10 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+cffi==2.1.1
+    # via
+    #   -c requirements.lock
+    #   argon2-cffi-bindings
 click==8.5.1
     # via
     #   -c requirements.lock
@@ -131,6 +143,10 @@ psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via
     #   -c requirements.lock
     #   psycopg
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via
+    #   -c requirements.lock
+    #   cffi
 pydantic==2.14.4
     # via
     #   -c requirements.lock
@@ -147,6 +163,10 @@ pydantic-settings==2.16.4
     #   tomato-live (pyproject.toml)
 pygments==2.21.1
     # via pytest
+pyjwt==2.15.1
+    # via
+    #   -c requirements.lock
+    #   tomato-live (pyproject.toml)
 pytest==9.2.0
     # via tomato-live (pyproject.toml)
 python-dateutil==2.9.0.post0

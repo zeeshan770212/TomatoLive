@@ -1,17 +1,23 @@
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import make_url, text
 
 from app.config import get_settings
 from app.infrastructure.database import get_engine, transaction
 from app.infrastructure.redis import get_redis
-from app.models import Base, Order, Restaurant, Rider, User
+from app.main import create_app
+from app.models import Assignment, Base, Order, Restaurant, Rider, User
+from app.modules.auth.security import create_token
+from tests.helpers import Api
 
 ROOT = Path(__file__).parents[2]
 
@@ -86,3 +92,73 @@ def make_world() -> Callable[..., World]:
             )
 
     return build
+
+
+@pytest.fixture
+def api() -> Iterator[Api]:
+    with TestClient(create_app()) as client:
+        yield Api(client)
+
+
+@dataclass
+class Shop:
+    """One order's worth of actors, plus an unrelated second set."""
+
+    api: Api
+    customer: dict[str, Any]
+    restaurant: dict[str, Any]
+    rider: dict[str, Any]
+    other_customer: dict[str, Any]
+    other_restaurant: dict[str, Any]
+    other_rider: dict[str, Any]
+    admin: dict[str, Any]
+
+    def order(self) -> dict[str, Any]:
+        response = self.api.order(self.customer, {"restaurant_id": self.restaurant["id"]})
+        assert response.status_code == 201, response.text
+        order: dict[str, Any] = response.json()
+        return order
+
+    def order_at(self, status: str) -> dict[str, Any]:
+        """Move a paid order forward to `status` through the API."""
+        order = self.order()
+        assert self.api.pay(order).json()["processed"] is True
+        steps = {
+            "ACCEPTED": self.restaurant,
+            "READY": self.restaurant,
+            "PICKED_UP": self.rider,
+            "DELIVERED": self.rider,
+        }
+        if status == "PLACED":
+            return order
+        for step, actor in steps.items():
+            if step == "PICKED_UP":
+                self.assign(order["id"])
+            response = self.api.status(actor, order["id"], step)
+            assert response.status_code == 200, response.text
+            if step == status:
+                break
+        return order
+
+    def assign(self, order_id: str) -> None:
+        """Stand-in for dispatch, which is Phase D: what an accepted offer leaves behind."""
+        rider_id = uuid.UUID(self.rider["id"])
+        with transaction() as session:
+            session.add(Assignment(order_id=uuid.UUID(order_id), rider_id=rider_id))
+            session.get_one(Rider, rider_id).active_order_count += 1
+
+
+@pytest.fixture
+def shop(api: Api) -> Shop:
+    actors = api.actors(riders=2, restaurants=2, customers=2)
+    with transaction() as session:
+        admin = User(email="admin@example.test", role="ADMIN")
+        session.add(admin)
+        session.flush()
+        token = create_token(admin.id, "ADMIN", timedelta(minutes=5))
+    return Shop(
+        api,
+        *(actors[kind][0] for kind in ("customers", "restaurants", "riders")),
+        *(actors[kind][1] for kind in ("customers", "restaurants", "riders")),
+        admin={"id": str(admin.id), "token": token},
+    )
