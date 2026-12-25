@@ -1,0 +1,480 @@
+"""PostgreSQL schema as ORM models. Document 02 owns the design.
+
+Migrations are the only thing that creates tables; a test fails if they and these models
+differ. Statuses are strings with CHECK constraints rather than enum types.
+"""
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any
+
+from sqlalchemy import (
+    CHAR,
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+ROLES = ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN")
+ORDER_STATUSES = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
+PAYMENT_STATUSES = ("PENDING", "SUCCEEDED", "FAILED", "REFUNDED")
+WEBHOOK_STATUSES = ("PROCESSED", "IGNORED", "FAILED")
+SESSION_STATUSES = ("SEARCHING", "OFFER_PENDING", "ASSIGNED", "EXHAUSTED", "CANCELLED")
+OFFER_STATUSES = ("PENDING", "ACCEPTED", "REJECTED", "EXPIRED", "CANCELLED")
+ASSIGNMENT_STATUSES = ("ASSIGNED", "PICKED_UP", "COMPLETED", "CANCELLED")
+ACTIVE_ASSIGNMENT = ("ASSIGNED", "PICKED_UP")
+ACTOR_TYPES = ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN", "SYSTEM", "PAYMENT_PROVIDER")
+DELAY_REASONS = (
+    "RESTAURANT_DELAY",
+    "RIDER_UNAVAILABLE",
+    "RIDER_TIMEOUT",
+    "PICKUP_DELAY",
+    "DELIVERY_DELAY",
+    "PAYMENT_DELAY",
+    "UNKNOWN",
+)
+CLASSIFIER_TYPES = ("RULE_BASED", "LLM_ASSISTED", "MANUAL")
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _one_of(column: str, values: tuple[str, ...]) -> CheckConstraint:
+    return CheckConstraint(_in(column, values), name=f"{column}_valid")
+
+
+def _coordinates(lat: str, lng: str) -> CheckConstraint:
+    return CheckConstraint(
+        f"{lat} BETWEEN -90 AND 90 AND {lng} BETWEEN -180 AND 180", name="coordinates_valid"
+    )
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "pk": "pk_%(table_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+        }
+    )
+    type_annotation_map = {
+        datetime: DateTime(timezone=True),
+        dict[str, Any]: JSONB,
+        float: Double,
+    }
+
+
+Id = Annotated[uuid.UUID, mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))]
+Now = Annotated[datetime, mapped_column(server_default=func.now())]
+Money = Annotated[int, mapped_column(BigInteger)]
+Currency = Annotated[str, mapped_column(CHAR(3), server_default="INR")]
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("email IS NOT NULL OR phone IS NOT NULL", name="has_contact"),
+        _one_of("role", ROLES),
+        Index(
+            "uq_users_email_lower",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index("uq_users_phone", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
+    )
+
+    id: Mapped[Id]
+    email: Mapped[str | None] = mapped_column(String(320))
+    phone: Mapped[str | None] = mapped_column(String(32))
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(20))
+    is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class Restaurant(Base):
+    __tablename__ = "restaurants"
+    __table_args__ = (_coordinates("latitude", "longitude"),)
+
+    id: Mapped[Id]
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    address_text: Mapped[str] = mapped_column(Text)
+    latitude: Mapped[float]
+    longitude: Mapped[float]
+    is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class Rider(Base):
+    __tablename__ = "riders"
+    __table_args__ = (
+        CheckConstraint("capacity > 0", name="capacity_positive"),
+        CheckConstraint(
+            "active_order_count >= 0 AND active_order_count <= capacity", name="within_capacity"
+        ),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    capacity: Mapped[int] = mapped_column(SmallInteger)
+    active_order_count: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    is_enabled: Mapped[bool] = mapped_column(server_default=text("true"))
+    is_accepting_orders: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class MenuItem(Base):
+    __tablename__ = "menu_items"
+    __table_args__ = (
+        CheckConstraint("price_minor >= 0", name="price_not_negative"),
+        Index("ix_menu_items_restaurant_available", "restaurant_id", "is_available"),
+    )
+
+    id: Mapped[Id]
+    restaurant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("restaurants.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    price_minor: Mapped[Money]
+    currency: Mapped[Currency]
+    is_available: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        _one_of("status", ORDER_STATUSES),
+        _one_of("payment_status", PAYMENT_STATUSES),
+        CheckConstraint(
+            "subtotal_minor >= 0 AND delivery_fee_minor >= 0 AND tax_minor >= 0",
+            name="amounts_not_negative",
+        ),
+        CheckConstraint(
+            "total_minor = subtotal_minor + delivery_fee_minor + tax_minor", name="total_adds_up"
+        ),
+        CheckConstraint(
+            "delivered_at IS NULL OR cancelled_at IS NULL", name="not_delivered_and_cancelled"
+        ),
+        _coordinates("delivery_latitude", "delivery_longitude"),
+        Index("ix_orders_customer_created", "customer_id", text("created_at DESC")),
+        Index(
+            "ix_orders_restaurant_status_created",
+            "restaurant_id",
+            "status",
+            text("created_at DESC"),
+        ),
+    )
+
+    id: Mapped[Id]
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    restaurant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[str] = mapped_column(String(20), server_default="PLACED")
+    payment_status: Mapped[str] = mapped_column(String(20), server_default="PENDING")
+    currency: Mapped[Currency]
+    subtotal_minor: Mapped[Money]
+    delivery_fee_minor: Mapped[Money]
+    tax_minor: Mapped[Money]
+    total_minor: Mapped[Money]
+    delivery_address_text: Mapped[str] = mapped_column(Text)
+    delivery_latitude: Mapped[float]
+    delivery_longitude: Mapped[float]
+    customer_note: Mapped[str | None] = mapped_column(Text)
+    accepted_at: Mapped[datetime | None]
+    ready_at: Mapped[datetime | None]
+    picked_up_at: Mapped[datetime | None]
+    delivered_at: Mapped[datetime | None]
+    cancelled_at: Mapped[datetime | None]
+    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    cancellation_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+    version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint("unit_price_minor >= 0", name="price_not_negative"),
+        CheckConstraint("subtotal_minor = unit_price_minor * quantity", name="subtotal_adds_up"),
+        Index("ix_order_items_order", "order_id"),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    menu_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("menu_items.id", ondelete="SET NULL")
+    )
+    item_name: Mapped[str] = mapped_column(String(200))
+    unit_price_minor: Mapped[Money]
+    quantity: Mapped[int]
+    subtotal_minor: Mapped[Money]
+    created_at: Mapped[Now]
+
+
+class IdempotencyKey(Base):
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        CheckConstraint(
+            "(response_status IS NULL) = (response_body IS NULL)", name="response_complete"
+        ),
+    )
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(CHAR(64))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"))
+    response_status: Mapped[int | None] = mapped_column(SmallInteger)
+    # none_as_null: an unset body must be SQL NULL, not the JSON value null.
+    response_body: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[Now]
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount_minor >= 0", name="amount_not_negative"),
+        _one_of("status", PAYMENT_STATUSES),
+        Index(
+            "uq_payments_provider_reference",
+            "provider",
+            "provider_payment_id",
+            unique=True,
+            postgresql_where=text("provider_payment_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_payments_one_success_per_order",
+            "order_id",
+            unique=True,
+            postgresql_where=text("status IN ('SUCCEEDED', 'REFUNDED')"),
+        ),
+        Index("ix_payments_order_created", "order_id", text("created_at DESC")),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    provider: Mapped[str] = mapped_column(String(40))
+    provider_payment_id: Mapped[str | None] = mapped_column(String(160))
+    amount_minor: Mapped[Money]
+    currency: Mapped[Currency]
+    status: Mapped[str] = mapped_column(String(20), server_default="PENDING")
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+    succeeded_at: Mapped[datetime | None]
+    refunded_at: Mapped[datetime | None]
+
+
+class WebhookEvent(Base):
+    __tablename__ = "webhook_events"
+    __table_args__ = (
+        _one_of("processing_status", WEBHOOK_STATUSES),
+        Index("ix_webhook_events_order_received", "order_id", text("received_at DESC")),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40))
+    event_type: Mapped[str] = mapped_column(String(100))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"))
+    payload_hash: Mapped[str] = mapped_column(CHAR(64))
+    signature_timestamp: Mapped[datetime | None]
+    processing_status: Mapped[str] = mapped_column(String(20))
+    received_at: Mapped[Now]
+    processed_at: Mapped[datetime | None]
+    error_code: Mapped[str | None] = mapped_column(String(100))
+
+
+class DispatchSession(Base):
+    __tablename__ = "dispatch_sessions"
+    __table_args__ = (
+        _one_of("status", SESSION_STATUSES),
+        CheckConstraint(
+            "search_radius_m > 0 AND search_round > 0 AND attempt_count >= 0",
+            name="counters_valid",
+        ),
+        Index(
+            "ix_dispatch_sessions_due",
+            "status",
+            "next_attempt_at",
+            postgresql_where=text("status IN ('SEARCHING', 'EXHAUSTED')"),
+        ),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(20), server_default="SEARCHING")
+    search_radius_m: Mapped[int]
+    search_round: Mapped[int] = mapped_column(server_default=text("1"))
+    attempt_count: Mapped[int] = mapped_column(server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None]
+    last_attempt_at: Mapped[datetime | None]
+    last_error_code: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[Now]
+    updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class DispatchOffer(Base):
+    __tablename__ = "dispatch_offers"
+    __table_args__ = (
+        _one_of("status", OFFER_STATUSES),
+        CheckConstraint("sequence_no > 0 AND search_round > 0", name="counters_valid"),
+        CheckConstraint("distance_m >= 0", name="distance_not_negative"),
+        CheckConstraint("expires_at > offered_at", name="expires_after_offered"),
+        UniqueConstraint(
+            "order_id", "search_round", "rider_id", name="uq_dispatch_offer_order_round_rider"
+        ),
+        UniqueConstraint("order_id", "sequence_no", name="uq_dispatch_offer_order_sequence"),
+        Index(
+            "uq_dispatch_offer_one_pending_per_order",
+            "order_id",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+        Index(
+            "ix_dispatch_offers_rider_pending",
+            "rider_id",
+            text("offered_at DESC"),
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+        Index("ix_dispatch_offers_order_status", "order_id", "status"),
+        Index(
+            "ix_dispatch_offers_pending_expiry",
+            "expires_at",
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    rider_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("riders.id"))
+    search_round: Mapped[int]
+    sequence_no: Mapped[int]
+    status: Mapped[str] = mapped_column(String(20), server_default="PENDING")
+    distance_m: Mapped[int | None]
+    # No default: both must come from one clock_timestamp() call after locks are held.
+    offered_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    responded_at: Mapped[datetime | None]
+    rejection_reason: Mapped[str | None] = mapped_column(String(100))
+
+
+class Assignment(Base):
+    __tablename__ = "rider_assignments"
+    __table_args__ = (
+        _one_of("status", ASSIGNMENT_STATUSES),
+        Index(
+            "uq_rider_assignment_one_active_per_order",
+            "order_id",
+            unique=True,
+            postgresql_where=text("status IN ('ASSIGNED', 'PICKED_UP')"),
+        ),
+        Index(
+            "ix_assignments_rider_active",
+            "rider_id",
+            "status",
+            postgresql_where=text("status IN ('ASSIGNED', 'PICKED_UP')"),
+        ),
+        Index("ix_assignments_order_assigned", "order_id", text("assigned_at DESC")),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    rider_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("riders.id"))
+    status: Mapped[str] = mapped_column(String(20), server_default="ASSIGNED")
+    assigned_at: Mapped[Now]
+    picked_up_at: Mapped[datetime | None]
+    completed_at: Mapped[datetime | None]
+    cancelled_at: Mapped[datetime | None]
+    release_reason: Mapped[str | None] = mapped_column(String(100))
+
+
+class OrderEvent(Base):
+    """Append-only history. Never update or delete rows."""
+
+    __tablename__ = "order_events"
+    __table_args__ = (
+        _one_of("actor_type", ACTOR_TYPES),
+        Index("ix_order_events_order_time", "order_id", "occurred_at"),
+        Index("ix_order_events_type_time", "event_type", "occurred_at"),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    event_type: Mapped[str] = mapped_column(String(80))
+    previous_status: Mapped[str | None] = mapped_column(String(20))
+    new_status: Mapped[str | None] = mapped_column(String(20))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    actor_type: Mapped[str] = mapped_column(String(20))
+    # "metadata" is reserved on declarative classes.
+    details: Mapped[dict[str, Any]] = mapped_column("metadata", server_default=text("'{}'::jsonb"))
+    # clock_timestamp: events written in one transaction must still sort correctly.
+    occurred_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
+
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        CheckConstraint("attempts >= 0", name="attempts_not_negative"),
+        Index(
+            "ix_outbox_pending",
+            "available_at",
+            "created_at",
+            postgresql_where=text("published_at IS NULL"),
+        ),
+        Index("ix_outbox_aggregate", "aggregate_type", "aggregate_id", "created_at"),
+    )
+
+    id: Mapped[Id]
+    aggregate_type: Mapped[str] = mapped_column(String(50))
+    aggregate_id: Mapped[uuid.UUID]
+    event_type: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
+    available_at: Mapped[Now]
+    published_at: Mapped[datetime | None]
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    locked_at: Mapped[datetime | None]
+    locked_by: Mapped[str | None] = mapped_column(String(100))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class DelayAssessment(Base):
+    __tablename__ = "delay_assessments"
+    __table_args__ = (
+        _one_of("reason_code", DELAY_REASONS),
+        _one_of("classifier_type", CLASSIFIER_TYPES),
+        CheckConstraint("confidence BETWEEN 0 AND 1", name="confidence_valid"),
+        Index("ix_delay_assessments_order_created", "order_id", text("created_at DESC")),
+        Index("ix_delay_assessments_reason_created", "reason_code", text("created_at DESC")),
+    )
+
+    id: Mapped[Id]
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    reason_code: Mapped[str] = mapped_column(String(40))
+    evidence: Mapped[dict[str, Any]]
+    classifier_type: Mapped[str] = mapped_column(String(30))
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[Now]

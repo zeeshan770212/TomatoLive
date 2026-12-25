@@ -1,0 +1,79 @@
+name: tomato-live
+
+x-app: &app
+  image: tomato-live:local
+  env_file: .env
+  restart: unless-stopped
+  depends_on: &ready
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
+
+x-heartbeat: &heartbeat
+  test: ["CMD", "python", "-m", "app.workers.healthcheck"]
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tomato_live
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato_live"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Applies migrations once, then exits. The other processes wait for it.
+  migrate:
+    <<: *app
+    build: .
+    restart: "no"
+    environment: { SERVICE_NAME: migrate }
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    environment: { SERVICE_NAME: api }
+    ports: ["${APP_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  worker:
+    <<: *app
+    environment: { SERVICE_NAME: worker }
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "dispatch,maintenance", "--concurrency", "4"]
+    healthcheck: *heartbeat
+
+  scheduler:
+    <<: *app
+    environment: { SERVICE_NAME: scheduler }
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--schedule", "/tmp/celerybeat-schedule"]
+    healthcheck: *heartbeat
+
+volumes:
+  postgres_data:
+  redis_data:
