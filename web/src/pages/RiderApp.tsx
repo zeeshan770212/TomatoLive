@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router";
 import { api, type Dashboard, type Me, type Order, type Point, usePoll } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { Action, dayAndTime, km, metres, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
+import { Action, dayAndTime, dishText, km, metres, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
@@ -231,7 +231,7 @@ function Ride({ id }: { id: string }) {
                 <h2>{pickup ? `Collect from ${o.restaurant.name}` : `Deliver to ${o.delivery_address?.address}`}</h2>
                 <p>
                   #{shortId(o.id)}
-                  {o.customer_name && ` for ${o.customer_name}`}, {o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}
+                  {o.customer_name && ` for ${o.customer_name}`}, {o.items.map(dishText).join(", ")}
                 </p>
                 {pickup && <p>{o.restaurant.address}</p>}
                 {!pickup && o.customer_note && <p className="note">{o.customer_note}</p>}

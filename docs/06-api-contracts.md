@@ -180,6 +180,10 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
 | `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, and `cuisine` |
 | `GET` | `/api/restaurants/{id}`, `/{id}/menu`, `/api/photos/{id}` | Public. One restaurant, its dishes, a photo |
+| `PUT` | `/api/restaurants/{id}/menu/{item_id}/options` | A dish's sizes and add-ons; the restaurant itself only |
+| `POST` | `/api/orders/quote` | Customer. The bill for a basket, by the same steps as ordering; saves nothing |
+| `GET` | `/api/coupons` | Customer. Coupons they can use now |
+| `GET`, `POST`, `PATCH` | `/api/staff/coupons`, `/{id}` | Every level can look; creating and stopping need Operations |
 | `PATCH`, `PUT` | `/api/restaurants/{id}`, `/{id}/photo` | Description, cuisines, hours, pausing, and photo; the restaurant itself only |
 | `POST`, `PATCH`, `DELETE`, `PUT` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}`, `.../photo` | Add, change, or remove a dish, or set its photo; the restaurant itself only |
 | `GET` | `/api/orders` | The caller's own orders; staff see all |
@@ -508,6 +512,8 @@ Additional non-sensitive fields may be added, but the required fields must not b
 | Restaurant/menu item unavailable | 422 | `VALIDATION_ERROR`, naming the field |
 | Restaurant closed or paused | 409 | `RESTAURANT_CLOSED` |
 | Address beyond `DELIVERY_MAX_DISTANCE_M`, for signed-in customers | 409 | `TOO_FAR` |
+| `expected_total` was sent and the order now costs something else | 409 | `PRICE_CHANGED`, with the new `total` in `details` |
+| The coupon does not exist, has ended, is used up, or does not fit this basket | 409 | `COUPON_NOT_USABLE` |
 | Same key, different payload | 409 | `IDEMPOTENCY_CONFLICT` |
 | Caller is not a customer | 403 | `FORBIDDEN` |
 | Database unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |

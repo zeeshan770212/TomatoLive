@@ -252,6 +252,35 @@ The required brief specifies the payment webhook but does not require a payment-
 
 A real checkout flow can later add a payment-initiation adapter without changing the order state machine. The payment adapter must not directly set order status to `ACCEPTED`.
 
+### 5.7 What an order costs
+
+`app/modules/pricing/bill.py` works out every bill in whole paise. `POST /api/orders/quote` and
+`POST /api/orders` run the same steps, so the total shown is the total charged. The client sends the
+total it showed as `expected_total`; if a price has changed since, the order is refused with
+`PRICE_CHANGED` instead of charging something else.
+
+| Line | Rule |
+|---|---|
+| Food | Dish price plus its chosen sizes and add-ons, times the quantity |
+| Delivery fee | `DELIVERY_FEE_BASE_MINOR` covers the first `DELIVERY_FEE_INCLUDED_M`, then `DELIVERY_FEE_PER_KM_MINOR` for each kilometre started, by straight-line distance |
+| Discount | One coupon: a percentage (with an optional cap), an amount, or free delivery. At least 1 rupee of food is always paid for |
+| GST | `FOOD_TAX_PERCENT` on the food after the discount, `DELIVERY_TAX_PERCENT` on the delivery fee after the discount; each rounded half up |
+
+The defaults of 5% and 18% follow the rates widely reported since September 2025. An accountant must
+confirm them, and how a platform-funded coupon affects the taxable amount, before real sales.
+
+**Sizes and add-ons** live with the dish. The server checks each group's least and most choices and
+that every chosen option is on sale. The order keeps the names and prices, so later menu changes do
+not alter it.
+
+**Coupons** are never counted down. Uses are counted from orders that were not cancelled, so a
+cancellation gives the use back. While an order is created, the customer and then the coupon row are
+locked, so parallel orders cannot take the last use twice, nor use two first-order coupons. Terms
+cannot be edited, only stopped or restarted, and both are in the audit log.
+
+**Evaluation accounts** have no sign-in session. They pay the menu price without fee or tax, so
+harness runs do not depend on where it places its actors.
+
 ## 6. Restaurant acceptance and preparation lifecycle
 
 ### 6.1 `PLACED -> ACCEPTED`

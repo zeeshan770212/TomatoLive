@@ -9,6 +9,7 @@ from app.api.types import to_major
 from app.models import Assignment, Order, OrderItem, Restaurant, Rider, User
 from app.modules.catalog.photos import photo_url
 from app.modules.orders.schemas import (
+    ChosenOption,
     DeliveryAddress,
     OrderItemResponse,
     OrderResponse,
@@ -33,6 +34,10 @@ def order_responses(
             OrderItemResponse(
                 menu_item_id=item.menu_item_id,
                 name=item.item_name,
+                options=[
+                    ChosenOption(id=o["id"], name=o["name"], price=to_major(o["price_minor"]))
+                    for o in item.options
+                ],
                 quantity=item.quantity,
                 unit_price=to_major(item.unit_price_minor),
                 subtotal=to_major(item.subtotal_minor),
@@ -103,6 +108,11 @@ def _response(
             "id": order.id,
             "status": order.status,
             "total": to_major(order.total_minor),
+            "subtotal": to_major(order.subtotal_minor),
+            "delivery_fee": to_major(order.delivery_fee_minor),
+            "discount": to_major(order.discount_minor),
+            "tax": to_major(order.tax_minor),
+            "coupon_code": order.coupon_code,
             "currency": order.currency,
             "payment_status": order.payment_status,
             "restaurant_id": order.restaurant_id,

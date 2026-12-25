@@ -20,6 +20,7 @@ from app.modules.operations.router import router as operations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import checkout_router
 from app.modules.payments.router import router as payments_router
+from app.modules.pricing.coupons import router as coupons_router
 from app.modules.staff.router import router as staff_router
 from app.modules.support.router import router as support_router
 from app.modules.tracking.hub import Hub
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
         catalog_router,
         photos_router,
         orders_router,
+        coupons_router,
         payments_router,
         locations_router,
         dispatch_router,

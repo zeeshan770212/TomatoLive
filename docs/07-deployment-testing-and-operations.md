@@ -310,6 +310,11 @@ The following are the initial configuration contract. Values are defaults for lo
 | `LOG_LEVEL` | `INFO` | No | Structured log threshold |
 | `METRICS_ENABLED` | `true` | No | Exposes internal metrics endpoint |
 | `DELIVERY_MAX_DISTANCE_M` | `8000` | No | How far a restaurant delivers; farther ones are not listed and cannot be ordered from |
+| `DELIVERY_FEE_BASE_MINOR` | `2500` | No | Delivery fee in paise, before tax |
+| `DELIVERY_FEE_INCLUDED_M` | `2000` | No | Straight-line distance the base fee covers |
+| `DELIVERY_FEE_PER_KM_MINOR` | `800` | No | Added for each kilometre started beyond that |
+| `FOOD_TAX_PERCENT` | `5` | No | GST on food, after any discount |
+| `DELIVERY_TAX_PERCENT` | `18` | No | GST on the delivery fee |
 | `AI_PROVIDER` | `mock` | No | `mock` (no AI, template answers), `gemini`, or `groq` |
 | `AI_API_KEY` | Empty | Conditional | Provider key. Without one, answers come from the template |
 | `AI_MODEL` | Empty | No | Model name; empty uses the provider's default |
@@ -650,6 +655,7 @@ migrations/versions/
   0009_constraint_and_index_review.py
   0010_accounts_and_approvals.py
   0011_storefront.py
+  0012_pricing.py
 ```
 
 This sequence is owned by Document 02. Avoid one giant migration that is hard to review.

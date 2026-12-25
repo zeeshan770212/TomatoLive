@@ -5,7 +5,7 @@ customers, restaurants, riders, and operations.
 
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
 idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
-AI support, and separate accounts for customers, restaurants, riders, and staff all work. The
+itemised bills with delivery fees, GST, sizes, add-ons, and coupons, AI support, and separate accounts for customers, restaurants, riders, and staff all work. The
 simulator is not built yet. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
 and [Document 10](docs/10-product-plan.md).
 
@@ -55,10 +55,10 @@ manage the team and read the audit log. Details are in
 
 | Page | For |
 |---|---|
-| `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, order, follow the rider on a map, order again, ask AI support |
-| `/restaurant` | Accept orders and mark them ready; edit the menu, photos, cuisines, and opening hours; pause orders |
+| `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, choose sizes and add-ons, use a coupon, see the full bill, order, follow the rider on a map, order again, ask AI support |
+| `/restaurant` | Accept orders and mark them ready; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
 | `/rider` | Go online, accept offers, get directions, pick up and deliver |
-| `/ops` | Every rider and order on one map, why an order is late, approvals, customers, team, audit log |
+| `/ops` | Every rider and order on one map, why an order is late, approvals, customers, coupons, team, audit log |
 
 Anyone can browse; an account is needed only at checkout. Customers see only restaurants that signed
 up, were approved by staff, and have a dish on sale, so **a new installation starts with an empty
@@ -229,7 +229,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `pricing`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `web/` | The web apps: React and TypeScript, built into the image and served by the API |

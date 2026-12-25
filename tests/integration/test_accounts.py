@@ -776,7 +776,13 @@ ALLOWED: dict[tuple[str, str], set[str]] = {
     ("DELETE", "/api/restaurants/{restaurant_id}/menu/{item_id}"): set(),
     ("POST", "/api/restaurants/{restaurant_id}/menu"): set(),
     ("PATCH", "/api/restaurants/{restaurant_id}/menu/{item_id}"): set(),
+    ("PUT", "/api/restaurants/{restaurant_id}/menu/{item_id}/options"): set(),
     ("POST", "/api/orders"): {"CUSTOMER"},
+    ("POST", "/api/orders/quote"): {"CUSTOMER"},
+    ("GET", "/api/coupons"): {"CUSTOMER"},
+    ("GET", "/api/staff/coupons"): STAFF,
+    ("POST", "/api/staff/coupons"): MANAGERS,
+    ("PATCH", "/api/staff/coupons/{coupon_id}"): MANAGERS,
     ("GET", "/api/orders"): ANYONE,
     ("GET", "/api/orders/{order_id}"): STAFF,
     ("POST", "/api/orders/{order_id}/status"): MANAGERS,
@@ -847,6 +853,10 @@ def test_every_route_refuses_the_wrong_caller(
             "new_password": PASSWORD,
         },
         ("POST", "/api/orders"): {"restaurant_id": shop.restaurant["id"]},
+        ("POST", "/api/orders/quote"): {"restaurant_id": shop.restaurant["id"]},
+        ("PUT", "/api/restaurants/{restaurant_id}/menu/{item_id}/options"): {"groups": []},
+        ("POST", "/api/staff/coupons"): {"code": "ROUTES", "kind": "FREE_DELIVERY"},
+        ("PATCH", "/api/staff/coupons/{coupon_id}"): {"is_active": False},
     }
     problems = []
     for (method, path), allowed in ALLOWED.items():

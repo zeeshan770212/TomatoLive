@@ -1,6 +1,6 @@
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router";
-import type { FoodType, MenuItem, Point, Status } from "./api";
+import type { Bill, FoodType, MenuItem, Point, Status } from "./api";
 
 export const rupees = (n: number) =>
   `₹${n.toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -54,6 +54,7 @@ const ICONS = {
   list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   down: "m6 9.5 6 6 6-6",
   camera: "M4 8h3.500L9 5.500h6L16.5 8H20v11H4V8Zm8 8.500a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",
+  tag: "M4 4h8l8 8-8 8-8-8V4Zm4.500 4.500h.01",
   close: "m6 6 12 12M18 6 6 18",
 };
 export type IconName = keyof typeof ICONS;
@@ -161,6 +162,35 @@ export function Form({
       </button>
       <Problem>{error}</Problem>
     </form>
+  );
+}
+
+/** What was ordered, with its choices, as one line of text. */
+export const dishText = (i: { quantity: number; name: string; options: { name: string }[] }) =>
+  `${i.quantity} × ${i.name}${i.options.length ? ` (${i.options.map((o) => o.name).join(", ")})` : ""}`;
+
+export function BillRows({ bill, label }: { bill: Bill; label: string }) {
+  return (
+    <dl className="bill">
+      <dt>Food</dt>
+      <dd>{rupees(bill.subtotal)}</dd>
+      <dt>Delivery fee</dt>
+      <dd>{bill.delivery_fee ? rupees(bill.delivery_fee) : "Free"}</dd>
+      {bill.discount > 0 && (
+        <>
+          <dt>Coupon {bill.coupon_code}</dt>
+          <dd className="open">−{rupees(bill.discount)}</dd>
+        </>
+      )}
+      {bill.tax > 0 && (
+        <>
+          <dt>GST</dt>
+          <dd>{rupees(bill.tax)}</dd>
+        </>
+      )}
+      <dt>{label}</dt>
+      <dd>{rupees(bill.total)}</dd>
+    </dl>
   );
 }
 

@@ -17,6 +17,7 @@ from app.modules.orders.schemas import (
     CreateOrderRequest,
     OrderResponse,
     OrdersResponse,
+    QuoteResponse,
     UpdateOrderStatusRequest,
 )
 from app.modules.orders.view import order_response
@@ -42,7 +43,7 @@ def create_order(
         Header(description="Required. 1 to 128 visible ASCII characters, unique per order."),
     ] = None,
 ) -> JSONResponse:
-    """The order starts as `PLACED` with payment `PENDING`. Prices come from the menu.
+    """The order starts as `PLACED` with payment `PENDING`. Prices, fees, and tax are ours.
 
     Repeating a request with the same key returns the original response. Reusing the key for a
     different request returns `409 IDEMPOTENCY_CONFLICT`.
@@ -56,6 +57,13 @@ def create_order(
         raise InvalidInputError("Idempotency-Key must be 1 to 128 visible ASCII characters")
     status, response = creation.create_order(customer, key, body)
     return JSONResponse(response, status)
+
+
+@router.post("/quote", summary="Price a basket", responses=errors(401, 403, 409))
+def quote_order(body: CreateOrderRequest, customer: CurrentCustomer) -> QuoteResponse:
+    """The same body as creating an order; nothing is saved. A coupon that does not apply is
+    left out of the bill and explained in `coupon_problem`."""
+    return creation.quote(customer, body)
 
 
 @router.get("", summary="List your orders", responses=errors(401))

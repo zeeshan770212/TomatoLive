@@ -283,7 +283,9 @@ The authoritative record for the commercial order and its delivery destination s
 | `currency` | CHAR(3) | No | Currency code, initially `INR` |
 | `subtotal_minor` | BIGINT | No | Sum of item subtotals |
 | `delivery_fee_minor` | BIGINT | No | Delivery fee |
-| `tax_minor` | BIGINT | No | Tax amount |
+| `tax_minor` | BIGINT | No | GST on the food and the delivery fee |
+| `discount_minor` | BIGINT | No | What the coupon took off, before tax |
+| `coupon_id`, `coupon_code` | UUID, VARCHAR(20) | Yes | The coupon used |
 | `total_minor` | BIGINT | No | Final amount payable |
 | `delivery_address_text` | TEXT | No | Address snapshot for this order |
 | `delivery_latitude` | DOUBLE PRECISION | No | Delivery destination latitude snapshot |
@@ -305,7 +307,8 @@ The authoritative record for the commercial order and its delivery destination s
 - Primary key: `id`.
 - Foreign keys: `customer_id -> users.id`, `restaurant_id -> restaurants.id`, and `cancelled_by_user_id -> users.id`.
 - Monetary amounts must be non-negative.
-- `total_minor = subtotal_minor + delivery_fee_minor + tax_minor` for this initial pricing model.
+- `total_minor = subtotal_minor + delivery_fee_minor + tax_minor - discount_minor`.
+- `discount_minor` is between 0 and `subtotal_minor + delivery_fee_minor`.
 - Delivery coordinates must be valid latitude/longitude values.
 - Status and payment status must be values from their respective allowed sets.
 - `delivered_at` and `cancelled_at` cannot both be non-null.
@@ -1032,6 +1035,7 @@ Use ordered, reversible Alembic migrations. A practical initial breakdown is:
 | `0009_constraint_and_index_review` | Additional indexes/checks after integration tests and query review |
 | `0010_accounts_and_approvals` | Sessions, one-time codes, saved addresses, audit log, staff levels, and approval of restaurants and riders (Document 11) |
 | `0011_storefront` | `photos`; cuisines, hours, description, and pausing for restaurants; sections and food types for dishes |
+| `0012_pricing` | `coupons`; `menu_items.option_groups` (sizes and add-ons) and `order_items.options` (those chosen, with their price then), both JSONB; the discount and coupon on orders |
 
 Migrations should include both upgrade and downgrade paths where downgrade is safe. Destructive downgrades must be clearly documented.
 

@@ -18,9 +18,10 @@ from app.infrastructure.database import transaction
 from app.infrastructure.limits import allow
 from app.models import MenuItem, Restaurant, User
 from app.modules.auth.dependencies import Principal, Visitor, require
-from app.modules.catalog import photos
+from app.modules.catalog import options, photos
 from app.modules.catalog.hours import is_open
 from app.modules.catalog.photos import photo_url
+from app.modules.pricing.bill import delivery_fee
 
 router = APIRouter(prefix="/api/restaurants", tags=["restaurants"])
 
@@ -77,6 +78,7 @@ class RestaurantResponse(BaseModel):
     item_count: int
     price_from: Money | None
     distance_m: int | None = Field(description="From the `lat` and `lng` asked about")
+    delivery_fee: Money | None = Field(description="To the `lat` and `lng` asked about, before tax")
     matching_dishes: list[str] = Field(description="Up to 3 dishes that match the search")
 
 
@@ -94,6 +96,7 @@ class MenuItemResponse(BaseModel):
     price: Money
     currency: str
     is_available: bool
+    option_groups: list[options.OptionGroupResponse] = Field(description="Sizes and add-ons")
 
 
 class MenuResponse(BaseModel):
@@ -280,6 +283,9 @@ def _views(
                 item_count=count,
                 price_from=None if cheapest is None else to_major(cheapest),
                 distance_m=None if metres is None else round(metres),
+                delivery_fee=None
+                if metres is None
+                else to_major(delivery_fee(metres, get_settings())),
                 matching_dishes=matches.get(r.id, []),
             )
         )
@@ -416,6 +422,22 @@ def set_item_photo(
         return _item(item)
 
 
+@router.put(
+    "/{restaurant_id}/menu/{item_id}/options",
+    summary="Set a menu item's sizes and add-ons",
+    responses=errors(401, 403, 404),
+)
+def set_options(
+    restaurant_id: uuid.UUID, item_id: uuid.UUID, body: options.OptionGroups, _: OwnRestaurant
+) -> MenuItemResponse:
+    """Replaces the whole list. Orders already placed keep what they were given."""
+    with transaction() as session:
+        item = _own_item(session, restaurant_id, item_id)
+        item.option_groups = options.to_store(body, item.option_groups)
+        session.flush()
+        return _item(item)
+
+
 @router.delete(
     "/{restaurant_id}/menu/{item_id}",
     status_code=204,
@@ -449,5 +471,6 @@ def _item(item: MenuItem) -> MenuItemResponse:
             "price": to_major(item.price_minor),
             "currency": item.currency,
             "is_available": item.is_available,
+            "option_groups": options.shown(item),
         }
     )

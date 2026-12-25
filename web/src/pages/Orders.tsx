@@ -3,8 +3,9 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type Order, type Status, usePoll, useTracking } from "../api";
 import { Photo } from "../art";
 import { LiveMap, type Pin } from "../LiveMap";
+import type { Line } from "../basket";
 import { useStore } from "../store";
-import { Action, at, clock, dayAndTime, Icon, Pill, Problem, rupees, shortId, useTitle } from "../ui";
+import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, Pill, Problem, rupees, shortId, useTitle } from "../ui";
 
 export const HEADLINE: Record<Status, string> = {
   PLACED: "Waiting for the restaurant",
@@ -19,11 +20,12 @@ function useReorder() {
   const { cart, setCart } = useStore();
   const go = useNavigate();
   return (order: Order) => {
-    const items: Record<string, number> = {};
-    for (const i of order.items) if (i.menu_item_id) items[i.menu_item_id] = i.quantity;
+    const lines: Line[] = order.items.flatMap((i) =>
+      i.menu_item_id ? [{ item: i.menu_item_id, options: i.options.map((o) => o.id), count: i.quantity }] : [],
+    );
     if (cart && !confirm("This replaces what's in your basket. Continue?")) return;
-    setCart(Object.keys(items).length ? { restaurant: { id: order.restaurant_id, name: order.restaurant.name }, items } : null);
-    go(`/restaurants/${order.restaurant_id}`);
+    setCart(lines.length ? { restaurant: { id: order.restaurant_id, name: order.restaurant.name }, lines } : null);
+    go(lines.length ? "/checkout" : `/restaurants/${order.restaurant_id}`);
   };
 }
 
@@ -52,7 +54,7 @@ export function Orders() {
             <Photo url={o.restaurant.photo_url} name={o.restaurant.name} />
             <div>
               <strong>{o.restaurant.name}</strong> <Pill status={o.status} />
-              <p>{o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</p>
+              <p>{o.items.map(dishText).join(", ")}</p>
               <small>
                 {dayAndTime(o.created_at)}, {rupees(o.total)}
               </small>
@@ -150,17 +152,12 @@ export function OrderPage() {
           <ul className="receipt">
             {order.items.map((i, n) => (
               <li key={n}>
-                <span>
-                  {i.quantity} × {i.name}
-                </span>
+                <span>{dishText(i)}</span>
                 <span>{rupees(i.subtotal)}</span>
               </li>
             ))}
-            <li>
-              <strong>Total</strong>
-              <strong>{rupees(order.total)}</strong>
-            </li>
           </ul>
+          <BillRows bill={order} label="Total" />
           <p className="to">
             <Icon name="pin" size={18} /> {home.address}
           </p>

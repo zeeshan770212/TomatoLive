@@ -36,6 +36,7 @@ STAFF_ROLES = ("SUPPORT", "OPERATIONS", "SUPER_ADMIN")
 APPROVAL_STATUSES = ("PENDING", "APPROVED", "REJECTED", "SUSPENDED")
 VEHICLE_TYPES = ("BICYCLE", "SCOOTER", "MOTORCYCLE", "ELECTRIC")
 FOOD_TYPES = ("VEG", "EGG", "NON_VEG")
+COUPON_KINDS = ("PERCENT", "FLAT", "FREE_DELIVERY")
 CODE_PURPOSES = ("SIGN_IN", "REGISTER", "RESET_PASSWORD")
 ORDER_STATUSES = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
 PAYMENT_STATUSES = ("PENDING", "SUCCEEDED", "FAILED", "REFUNDED")
@@ -222,9 +223,43 @@ class MenuItem(Base):
     photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photos.id"))
     price_minor: Mapped[Money]
     currency: Mapped[Currency]
+    # Sizes and add-ons, in the shape written by app/modules/catalog/options.py.
+    option_groups: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=text("'[]'"))
     is_available: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[Now]
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
+
+
+class Coupon(Base):
+    """`value` is a percentage for PERCENT and paise for FLAT. Uses are counted from orders."""
+
+    __tablename__ = "coupons"
+    __table_args__ = (
+        _one_of("kind", COUPON_KINDS),
+        CheckConstraint(
+            "value >= 0 AND (kind <> 'PERCENT' OR value BETWEEN 1 AND 90)"
+            " AND min_subtotal_minor >= 0",
+            name="amounts_valid",
+        ),
+        CheckConstraint("code = upper(code)", name="code_upper"),
+    )
+
+    id: Mapped[Id]
+    code: Mapped[str] = mapped_column(String(20), unique=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    value: Mapped[Money]
+    max_discount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    min_subtotal_minor: Mapped[Money]
+    starts_at: Mapped[Now]
+    ends_at: Mapped[datetime | None]
+    max_uses: Mapped[int | None]
+    max_uses_per_customer: Mapped[int | None]
+    first_order_only: Mapped[bool]
+    is_listed: Mapped[bool]
+    is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[Now]
 
 
 class Order(Base):
@@ -237,7 +272,18 @@ class Order(Base):
             name="amounts_not_negative",
         ),
         CheckConstraint(
-            "total_minor = subtotal_minor + delivery_fee_minor + tax_minor", name="total_adds_up"
+            "total_minor = subtotal_minor + delivery_fee_minor + tax_minor - discount_minor",
+            name="total_adds_up",
+        ),
+        CheckConstraint(
+            "discount_minor BETWEEN 0 AND subtotal_minor + delivery_fee_minor",
+            name="discount_valid",
+        ),
+        Index(
+            "ix_orders_coupon",
+            "coupon_id",
+            "customer_id",
+            postgresql_where=text("coupon_id IS NOT NULL"),
         ),
         CheckConstraint(
             "delivered_at IS NULL OR cancelled_at IS NULL", name="not_delivered_and_cancelled"
@@ -261,6 +307,9 @@ class Order(Base):
     subtotal_minor: Mapped[Money]
     delivery_fee_minor: Mapped[Money]
     tax_minor: Mapped[Money]
+    discount_minor: Mapped[Money] = mapped_column(server_default=text("0"))
+    coupon_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("coupons.id"))
+    coupon_code: Mapped[str | None] = mapped_column(String(20))
     total_minor: Mapped[Money]
     delivery_address_text: Mapped[str] = mapped_column(Text)
     delivery_latitude: Mapped[float]
@@ -293,7 +342,8 @@ class OrderItem(Base):
         ForeignKey("menu_items.id", ondelete="SET NULL")
     )
     item_name: Mapped[str] = mapped_column(String(200))
-    unit_price_minor: Mapped[Money]
+    unit_price_minor: Mapped[Money]  # including the chosen options
+    options: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=text("'[]'"))
     quantity: Mapped[int]
     subtotal_minor: Mapped[Money]
     created_at: Mapped[Now]

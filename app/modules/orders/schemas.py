@@ -1,10 +1,16 @@
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.api.types import Latitude, Longitude, Money, UtcDatetime, text
 
+# As typed by a customer: capitals do not matter.
+CouponCode = Annotated[
+    str,
+    Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+$"),
+    AfterValidator(str.upper),
+]
 OrderStatus = Literal["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]
 RequestedStatus = Literal["ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]
 PaymentStatus = Literal["PENDING", "SUCCEEDED", "FAILED", "REFUNDED"]
@@ -13,6 +19,9 @@ PaymentStatus = Literal["PENDING", "SUCCEEDED", "FAILED", "REFUNDED"]
 class OrderItemRequest(BaseModel):
     menu_item_id: uuid.UUID | None = None
     quantity: Annotated[int, Field(ge=1, le=20, strict=True)]
+    option_ids: Annotated[list[uuid.UUID], Field(max_length=60)] = Field(
+        default_factory=list, description="Chosen sizes and add-ons, from the menu"
+    )
 
 
 class DeliveryAddress(BaseModel):
@@ -29,6 +38,10 @@ class CreateOrderRequest(BaseModel):
     items: Annotated[list[OrderItemRequest], Field(min_length=1, max_length=50)] | None = None
     delivery_address: DeliveryAddress | None = None
     customer_note: text(500, min_length=0) | None = None  # type: ignore[valid-type]
+    coupon_code: CouponCode | None = None
+    expected_total: float | None = Field(
+        None, description="The total the customer was shown. If it has changed: `PRICE_CHANGED`"
+    )
 
     def missing_fields(self) -> list[str]:
         """Fields that are required everywhere except on evaluation deployments."""
@@ -46,6 +59,19 @@ class CreateOrderRequest(BaseModel):
         return missing
 
 
+class QuoteResponse(BaseModel):
+    """What this basket would cost now."""
+
+    subtotal: Money
+    delivery_fee: Money
+    discount: Money
+    tax: Money
+    total: Money
+    currency: str
+    coupon_code: str | None = Field(description="The coupon, if it applies")
+    coupon_problem: str | None = Field(description="Why the coupon does not apply")
+
+
 class UpdateOrderStatusRequest(BaseModel):
     status: RequestedStatus
     reason: text(500) | None = Field(  # type: ignore[valid-type]
@@ -53,11 +79,18 @@ class UpdateOrderStatusRequest(BaseModel):
     )
 
 
+class ChosenOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    price: Money
+
+
 class OrderItemResponse(BaseModel):
     menu_item_id: uuid.UUID | None
     name: str
+    options: list[ChosenOption]
     quantity: int
-    unit_price: Money
+    unit_price: Money = Field(description="Including the chosen options")
     subtotal: Money
 
 
@@ -73,6 +106,11 @@ class OrderResponse(BaseModel):
     id: uuid.UUID
     status: OrderStatus
     total: Money
+    subtotal: Money = Field(description="The food, before any discount")
+    delivery_fee: Money
+    discount: Money
+    tax: Money
+    coupon_code: str | None
     currency: str
     payment_status: PaymentStatus
     restaurant_id: uuid.UUID

@@ -4,6 +4,7 @@ import { api, type Me, type Order, type Overview, type Status, usePoll, words } 
 import { LiveMap, type Pin } from "../LiveMap";
 import { clock, LABEL, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle } from "../ui";
 import { Account } from "./Account";
+import { Coupons } from "./Coupons";
 import { Approvals, Audit, Customers, Team } from "./StaffTools";
 
 type Delay = {
@@ -28,6 +29,7 @@ export function Ops() {
         { to: "/ops", label: "Live map", icon: "map" },
         { to: "/ops/approvals", label: "Approvals", icon: "shield" },
         { to: "/ops/customers", label: "Customers", icon: "people" },
+        { to: "/ops/coupons", label: "Coupons", icon: "tag" },
         ...(boss
           ? ([
               { to: "/ops/team", label: "Team", icon: "bag" },
@@ -41,6 +43,7 @@ export function Ops() {
         <Route index element={<City />} />
         <Route path="approvals" element={<Approvals acts={acts} />} />
         <Route path="customers" element={<Customers acts={acts} />} />
+        <Route path="coupons" element={<Coupons acts={acts} />} />
         <Route path="team" element={me && boss && <Team me={me.id} />} />
         <Route path="audit" element={boss && <Audit />} />
         <Route path="account" element={<Account role="ADMIN" />} />

@@ -429,8 +429,8 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
   .shell { display: block; padding-bottom: 4.6rem; }
   .shell > aside { display: contents; }
   .shell > aside .logo { display: flex; padding: 0.8rem 1rem; background: var(--paper); border-bottom: 1px solid var(--line); }
-  .shell > aside nav { position: fixed; inset: auto 0 0; z-index: 30; display: flex; background: var(--paper); border-top: 1px solid var(--line); padding: 0.3rem 0.3rem calc(0.3rem + env(safe-area-inset-bottom)); }
-  .shell > aside nav a { position: relative; flex: 1; flex-direction: column; gap: 0.1rem; padding: 0.4rem 0.2rem; font-size: 0.8rem; text-align: center; white-space: nowrap; }
+  .shell > aside nav { position: fixed; inset: auto 0 0; z-index: 30; display: flex; overflow-x: auto; scrollbar-width: none; background: var(--paper); border-top: 1px solid var(--line); padding: 0.3rem 0.3rem calc(0.3rem + env(safe-area-inset-bottom)); }
+  .shell > aside nav a { position: relative; flex: 1 0 auto; flex-direction: column; gap: 0.1rem; padding: 0.4rem 0.45rem; font-size: 0.8rem; text-align: center; white-space: nowrap; }
   .shell > aside nav a.active { background: none; }
   .shell > aside nav b { position: absolute; top: 0; left: 55%; }
   .ops { grid-template: auto 320px auto / minmax(0, 1fr); }
@@ -443,4 +443,38 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
   *, .pin.rider { animation: none !important; transition: none !important; }
+}
+
+/* Sizes, add-ons, and coupons */
+.extras { border: 0; display: grid; }
+.extras legend { font-weight: 700; font-size: 1.08rem; padding: 0 0 0.3rem; }
+.extras legend small { font-weight: 450; margin-left: 0.4rem; }
+.extras label { display: flex; align-items: center; gap: 0.8rem; min-height: 2.9rem; border-bottom: 1px solid var(--line); font-weight: 500; cursor: pointer; }
+.extras label > :nth-child(2) { flex: 1; overflow-wrap: anywhere; }
+.extras label > :last-child { color: var(--soft); font-variant-numeric: tabular-nums; }
+.extras .off { opacity: 0.55; cursor: default; }
+.pick > small { margin-top: 0.35rem; text-align: center; }
+.lines small, .ticket li small { display: block; }
+.coupon { display: grid; gap: 0.6rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.coupon form { flex-wrap: nowrap; }
+.coupon input { flex: 1; min-width: 0; text-transform: uppercase; }
+.coupon input::placeholder { text-transform: none; }
+.coupon p { display: flex; align-items: center; gap: 0.5rem; }
+.coupon p .quiet { margin-left: auto; }
+.coupon ul { display: grid; gap: 0.5rem; }
+.coupon li button { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 0.8rem; align-items: center; text-align: left; padding: 0.6rem 0.8rem; background: var(--blush); border: 1px dashed var(--tomato); border-radius: 10px; font-weight: 500; }
+.coupon li b { color: var(--tomato-deep); }
+.coupon li small { display: block; }
+.sheet .bill { width: 100%; }
+.group-edit { display: grid; gap: 0.7rem; border: 1px solid var(--line); border-radius: 14px; padding: 0.9rem; justify-items: start; }
+.group-edit .row { width: 100%; flex-wrap: nowrap; }
+.group-edit .row > input { flex: 1; min-width: 0; }
+.group-edit .row > select { width: auto; }
+.group-edit ul { width: 100%; display: grid; gap: 0.5rem; }
+.group-edit li { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 6.6rem auto; gap: 0.5rem; align-items: center; }
+@media (max-width: 560px) {
+  .group-edit .row { flex-wrap: wrap; }
+  .group-edit .row > input { flex-basis: 100%; }
+  .group-edit li { grid-template-columns: minmax(0, 1fr) 5.5rem auto; }
+  .group-edit li .switch { grid-row: 2; grid-column: 1 / -1; }
 }

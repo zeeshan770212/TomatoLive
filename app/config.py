@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     eval_token_expire_minutes: int = Field(1440, ge=1)
 
     delivery_max_distance_m: int = Field(8000, ge=1)
+    delivery_fee_base_minor: int = Field(2500, ge=0)
+    delivery_fee_included_m: int = Field(2000, ge=0)
+    delivery_fee_per_km_minor: int = Field(800, ge=0)
+    food_tax_percent: int = Field(5, ge=0, le=100)
+    delivery_tax_percent: int = Field(18, ge=0, le=100)
 
     email_provider: Literal["log", "smtp"] = "log"
     email_from: str = "Tomato Live <hello@tomato-live.invalid>"

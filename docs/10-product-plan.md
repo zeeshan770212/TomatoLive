@@ -2,7 +2,9 @@
 
 **Status:** Phase 1 is built ([Document 11](11-accounts-and-roles.md)), except for a public test site.
 From Phase 2, nearby restaurants, search, filters, photos, opening hours, and pausing orders are
-built; menu add-ons, fees, tax, and coupons are not. The other phases are proposed. Section 2 describes the product before Phase 1.
+built, and so are sizes and add-ons, delivery fees, GST, and coupons
+([Document 03](03-order-and-payment-lifecycle.md), Section 5.7). Preparation time, declining an order,
+timeouts, and paging are not. The other phases are proposed. Section 2 describes the product before Phase 1.
 
 ## 1. Goal
 

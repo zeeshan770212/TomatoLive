@@ -35,9 +35,16 @@ export type Restaurant = {
   item_count: number;
   price_from: number | null;
   distance_m: number | null;
+  delivery_fee: number | null;
   matching_dishes: string[];
 } & Point;
 export type FoodType = "VEG" | "EGG" | "NON_VEG";
+export type OptionGroup = {
+  name: string;
+  min_choices: number;
+  max_choices: number;
+  options: { id: string; name: string; price: number; is_available: boolean }[];
+};
 export type MenuItem = {
   id: string;
   name: string;
@@ -47,18 +54,33 @@ export type MenuItem = {
   photo_url: string | null;
   price: number;
   is_available: boolean;
+  option_groups: OptionGroup[];
 };
-export type Order = {
+export type Bill = {
+  subtotal: number;
+  delivery_fee: number;
+  discount: number;
+  tax: number;
+  total: number;
+  coupon_code: string | null;
+};
+export type Quote = Bill & { coupon_problem: string | null };
+export type Order = Bill & {
   id: string;
   status: Status;
-  total: number;
   payment_status: "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED";
   restaurant_id: string;
   restaurant: { name: string; address: string; photo_url: string | null } & Point;
   rider_id: string | null;
   rider_name: string | null;
   customer_name: string | null;
-  items: { menu_item_id: string | null; name: string; quantity: number; subtotal: number }[];
+  items: {
+    menu_item_id: string | null;
+    name: string;
+    options: { id: string; name: string; price: number }[];
+    quantity: number;
+    subtotal: number;
+  }[];
   delivery_address: ({ address: string | null } & Point) | null;
   customer_note: string | null;
   cancellation_reason: string | null;

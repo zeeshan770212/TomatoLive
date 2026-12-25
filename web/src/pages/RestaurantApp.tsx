@@ -3,10 +3,11 @@ import { Link, Route, Routes } from "react-router";
 import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant, uploadPhoto, usePoll } from "../api";
 import { Drawn, Photo } from "../art";
 import {
-  Action, bySection, clock, dayAndTime, Dialog, FoodMark, Form, hour, Icon, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
+  Action, bySection, clock, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
 } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
+import { OptionsDialog } from "./Choices";
 
 const CUISINES = [
   "Andhra", "Bakery", "Bengali", "Beverages", "Biryani", "Burgers", "Cafe", "Chaat", "Chinese", "Desserts", "Fast food",
@@ -156,13 +157,14 @@ function Rail({ orders, error, reload }: { orders: Order[]; error: string | null
                 {o.items.map((i, n) => (
                   <li key={n}>
                     <b>{i.quantity}</b> {i.name}
+                    {i.options.length > 0 && <small>{i.options.map((o) => o.name).join(", ")}</small>}
                   </li>
                 ))}
               </ul>
               {o.customer_note && <p className="note">{o.customer_note}</p>}
               <p className="soft">
                 {o.customer_name && `${o.customer_name}, `}
-                {rupees(o.total)}
+                {rupees(o.subtotal)}
               </p>
               {o.status === "PLACED" && <Action run={move(o.id, "ACCEPTED")}>Accept order</Action>}
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
@@ -220,6 +222,7 @@ function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
   const path = `/restaurants/${id}/menu`;
   const { data, error, reload } = usePoll<{ items: MenuItem[] }>("RESTAURANT", path);
   const [open, setOpen] = useState<MenuItem | "new" | null>(null);
+  const [choices, setChoices] = useState<MenuItem | null>(null);
   const [problem, setProblem] = useState("");
   const refresh = async () => {
     await Promise.all([reload(), changed()]);
@@ -253,7 +256,10 @@ function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
                     <FoodMark type={i.food_type} /> <strong>{i.name}</strong>
                   </span>
                   <small>{i.description}</small>
-                  <span>{rupees(i.price)}</span>
+                  <span>
+                    {rupees(i.price)}
+                    {i.option_groups.length > 0 && <small>, with {i.option_groups.map((g) => g.name.toLowerCase()).join(", ")}</small>}
+                  </span>
                 </div>
                 <label className="switch">
                   <input
@@ -268,6 +274,9 @@ function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
                   />
                   {i.is_available ? "On sale" : "Sold out"}
                 </label>
+                <button className="secondary" onClick={() => setChoices(i)} aria-label={`Sizes and add-ons for ${i.name}`}>
+                  Choices
+                </button>
                 <button className="secondary" onClick={() => setOpen(i)}>
                   Edit
                 </button>
@@ -276,6 +285,7 @@ function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
           </ul>
         </section>
       ))}
+      {choices && <OptionsDialog path={path} dish={choices} onClose={() => setChoices(null)} onSaved={refresh} />}
       {open && (
         <DishDialog
           path={path}
@@ -472,7 +482,7 @@ function History() {
                 <th>Time</th>
                 <th>Dishes</th>
                 <th>Status</th>
-                <th>Total</th>
+                <th>Food</th>
               </tr>
             </thead>
             <tbody>
@@ -480,11 +490,11 @@ function History() {
                 <tr key={o.id}>
                   <td>#{shortId(o.id)}</td>
                   <td>{dayAndTime(o.created_at)}</td>
-                  <td>{o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</td>
+                  <td>{o.items.map(dishText).join(", ")}</td>
                   <td>
                     <Pill status={o.status} />
                   </td>
-                  <td>{rupees(o.total)}</td>
+                  <td>{rupees(o.subtotal)}</td>
                 </tr>
               ))}
             </tbody>

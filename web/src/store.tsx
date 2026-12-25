@@ -1,9 +1,10 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type Line, sameLine } from "./basket";
 import { type Address, api, type Point, type SessionState, usePoll, useSession } from "./api";
 
 /** Where to deliver: an area picked while browsing, or a saved address (which has an id). */
 export type Place = Point & { id?: string; label: string; address: string };
-type Cart = { restaurant: { id: string; name: string }; items: Record<string, number> };
+type Cart = { restaurant: { id: string; name: string }; lines: Line[] };
 
 type Store = {
   session: SessionState;
@@ -16,14 +17,15 @@ type Store = {
   cart: Cart | null;
   setCart: (cart: Cart | null) => void;
   /** Returns false if the basket holds another restaurant's food and the customer keeps it. */
-  put: (restaurant: Cart["restaurant"], item: string, count: number) => boolean;
+  put: (restaurant: Cart["restaurant"], item: string, count: number, options?: string[]) => boolean;
   count: number;
 };
 
 const Context = createContext<Store>(null!);
 export const useStore = () => useContext(Context);
 const PLACE = "tomato-live:place";
-const CART = "tomato-live:cart";
+const CART = "tomato-live:basket";
+localStorage.removeItem("tomato-live:cart"); // an earlier shape, without choices
 
 function saved<T>(key: string): T | null {
   try {
@@ -70,13 +72,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [session, addresses, place, setPlace]);
 
   const put = useCallback(
-    (restaurant: Cart["restaurant"], item: string, count: number) => {
+    (restaurant: Cart["restaurant"], item: string, count: number, options: string[] = []) => {
       const same = cart?.restaurant.id === restaurant.id;
       if (cart && !same && !confirm(`Your basket has food from ${cart.restaurant.name}. Start a new one with ${restaurant.name}?`))
         return false;
-      const items = { ...(same ? cart!.items : {}), [item]: count };
-      if (!count) delete items[item];
-      setCart(Object.keys(items).length ? { restaurant: { id: restaurant.id, name: restaurant.name }, items } : null);
+      const old = same ? cart!.lines : [];
+      const known = old.some((l) => sameLine(l, item, options));
+      const lines = (known ? old.map((l) => (sameLine(l, item, options) ? { ...l, count } : l)) : [...old, { item, options, count }]).filter(
+        (l) => l.count > 0,
+      );
+      setCart(lines.length ? { restaurant: { id: restaurant.id, name: restaurant.name }, lines } : null);
       return true;
     },
     [cart, setCart],
@@ -85,7 +90,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(
     () => ({
       session, place, setPlace, picking, setPicking, addresses, reloadAddresses: list.reload, cart, setCart, put,
-      count: Object.values(cart?.items ?? {}).reduce((a, b) => a + b, 0),
+      count: (cart?.lines ?? []).reduce((sum, l) => sum + l.count, 0),
     }),
     [session, place, setPlace, picking, addresses, list.reload, cart, setCart, put],
   );

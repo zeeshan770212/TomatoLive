@@ -278,6 +278,7 @@ Goal: establish real PostgreSQL and Redis access, schema migration discipline, a
 9. `0009_constraint_and_index_review.py`
 10. `0010_accounts_and_approvals.py`
 11. `0011_storefront.py`
+12. `0012_pricing.py`
 
 **Acceptance criteria:**
 - `alembic upgrade head` builds the schema from an empty PostgreSQL database.

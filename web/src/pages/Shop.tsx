@@ -1,10 +1,12 @@
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { type Address, api, type MenuItem, type Order, type Restaurant, usePoll } from "../api";
+import { type Address, api, type MenuItem, type Order, type Quote, type Restaurant, usePoll } from "../api";
+import { pick, type Picked, sameLine } from "../basket";
 import { Photo, Table } from "../art";
 import { StoreProvider, useStore } from "../store";
-import { Action, bySection, FoodMark, hour, Icon, km, metres, Problem, rupees, Stepper, useTitle } from "../ui";
+import { Action, BillRows, bySection, FoodMark, hour, Icon, km, metres, Problem, rupees, Stepper, useTitle } from "../ui";
 import { Account } from "./Account";
+import { ChooseDialog } from "./Choices";
 import { HEADLINE } from "./Orders";
 import { AddressChoices, AddressDialog, PlacePicker, SavedAddresses } from "./Places";
 
@@ -250,6 +252,7 @@ function Cards({ list, loading }: { list: Restaurant[]; loading?: boolean }) {
             <span className="facts-line">
               {r.price_from !== null && <span>From {rupees(r.price_from)}</span>}
               {r.distance_m !== null && <span>{km(r.distance_m)} away</span>}
+              {r.delivery_fee !== null && <span>{r.delivery_fee ? `${rupees(r.delivery_fee)} delivery` : "Free delivery"}</span>}
               {r.pure_veg && <span className="veg">Pure veg</span>}
             </span>
             <span className="cuisines">{r.cuisines.join(", ") || r.address}</span>
@@ -350,6 +353,7 @@ export function RestaurantPage() {
   const menu = usePoll<{ items: MenuItem[] }>("CUSTOMER", `/restaurants/${id}/menu`);
   const [veg, setVeg] = useState(false);
   const [q, setQ] = useState("");
+  const [choosing, setChoosing] = useState<MenuItem | null>(null);
   const r = about.data;
   useTitle(r?.name ?? "Menu");
   if (!r)
@@ -375,9 +379,10 @@ export function RestaurantPage() {
   const groups = bySection(shown);
   const heading = (name: string) => name || (groups.length > 1 ? "More dishes" : "Menu");
   const far = place && metres(place, r) > REACH_M;
-  const basket = cart?.restaurant.id === id ? cart.items : {};
-  const total = items.reduce((sum, i) => sum + i.price * (basket[i.id] ?? 0), 0);
-  const count = items.reduce((sum, i) => sum + (basket[i.id] ?? 0), 0);
+  const picked = (cart?.restaurant.id === id ? cart.lines : []).flatMap((l) => pick(l, items) ?? []);
+  const total = worth(picked);
+  const count = picked.reduce((sum, p) => sum + p.line.count, 0);
+  const inBasket = (item: string) => picked.reduce((sum, p) => sum + (p.item.id === item ? p.line.count : 0), 0);
   return (
     <main className="eatery">
       <header>
@@ -433,7 +438,17 @@ export function RestaurantPage() {
                     </div>
                     <div className="pick">
                       {i.photo_url && <Photo url={i.photo_url} name={i.name} />}
-                      {r.is_open && !far && <Stepper name={i.name} count={basket[i.id] ?? 0} change={(to) => put(r, i.id, to)} />}
+                      {r.is_open && !far &&
+                        (i.option_groups.length ? (
+                          <>
+                            <button type="button" className="add" onClick={() => setChoosing(i)} aria-label={`Choose and add ${i.name}`}>
+                              Add
+                            </button>
+                            <small>{inBasket(i.id) ? `${inBasket(i.id)} in your basket` : "Choices available"}</small>
+                          </>
+                        ) : (
+                          <Stepper name={i.name} count={inBasket(i.id)} change={(to) => put(r, i.id, to)} />
+                        ))}
                     </div>
                   </li>
                 ))}
@@ -445,11 +460,12 @@ export function RestaurantPage() {
           <h2>Your basket</h2>
           {count ? (
             <>
-              <Lines items={items} counts={basket} change={(item, to) => put(r, item, to)} />
+              <Lines picked={picked} change={(p, to) => put(r, p.item.id, to, p.line.options)} />
               <p className="sum">
-                <span>Total</span>
+                <span>Food</span>
                 <strong>{rupees(total)}</strong>
               </p>
+              <small>Delivery and GST are added at checkout.</small>
               <Link className="primary" to="/checkout">
                 Go to checkout
               </Link>
@@ -467,24 +483,36 @@ export function RestaurantPage() {
           <span>Go to checkout</span>
         </Link>
       )}
+      {choosing && (
+        <ChooseDialog
+          dish={choosing}
+          onClose={() => setChoosing(null)}
+          onAdd={(options) => {
+            const had = picked.find((p) => p.item.id === choosing.id && sameLine(p.line, choosing.id, options))?.line.count ?? 0;
+            put(r, choosing.id, Math.min(20, had + 1), options);
+            setChoosing(null);
+          }}
+        />
+      )}
     </main>
   );
 }
 
-function Lines({ items, counts, change }: { items: MenuItem[]; counts: Record<string, number>; change: (item: string, to: number) => void }) {
+const worth = (picked: Picked[]) => picked.reduce((sum, p) => sum + p.price * p.line.count, 0);
+
+function Lines({ picked, change }: { picked: Picked[]; change: (line: Picked, to: number) => void }) {
   return (
     <ul className="lines">
-      {items
-        .filter((i) => counts[i.id])
-        .map((i) => (
-          <li key={i.id}>
-            <span>
-              <FoodMark type={i.food_type} /> {i.name}
-            </span>
-            <Stepper name={i.name} count={counts[i.id]!} change={(to) => change(i.id, to)} />
-            <span>{rupees(i.price * counts[i.id]!)}</span>
-          </li>
-        ))}
+      {picked.map((p) => (
+        <li key={[p.item.id, ...p.line.options].join()}>
+          <span>
+            <FoodMark type={p.item.food_type} /> {p.item.name}
+            {p.names.length > 0 && <small>{p.names.join(", ")}</small>}
+          </span>
+          <Stepper name={[p.item.name, ...p.names].join(", ")} count={p.line.count} change={(to) => change(p, to)} />
+          <span>{rupees(p.price * p.line.count)}</span>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -533,26 +561,37 @@ function CheckoutForm() {
   const [note, setNote] = useState("");
   // One key per basket: pressing the button again after a lost reply cannot order twice.
   const key = useRef({ basket: "", value: "" });
-  const items = menu.data?.items ?? [];
-  const lines = items.filter((i) => cart.items[i.id]);
-  const gone = menu.data ? Object.keys(cart.items).length - lines.length : 0;
-  const total = lines.reduce((sum, i) => sum + i.price * cart.items[i.id]!, 0);
+  const lines = cart.lines.flatMap((l) => pick(l, menu.data?.items ?? []) ?? []);
+  const gone = menu.data ? cart.lines.length - lines.length : 0;
   const signedIn = store.session === "in";
   const r = about.data;
   const reachable = (a: Address) => !r || metres(r, a) <= REACH_M;
   const address = store.addresses?.find((a) => a.id === store.place?.id && reachable(a)) ?? null;
 
+  const [coupon, setCoupon] = useState("");
+  const basket = {
+    restaurant_id: id,
+    items: lines.map((p) => ({ menu_item_id: p.item.id, quantity: p.line.count, option_ids: p.line.options })),
+    delivery_address: address && { address: address.address, lat: address.lat, lng: address.lng },
+  };
+  const ready = signedIn && !!address && lines.length > 0 && !!r?.is_open;
+  const bill = useQuote(ready ? JSON.stringify({ ...basket, coupon_code: coupon || undefined }) : null);
+
   const order = async () => {
     const body = {
-      restaurant_id: id,
-      items: lines.map((i) => ({ menu_item_id: i.id, quantity: cart.items[i.id] })),
-      delivery_address: { address: address!.address, lat: address!.lat, lng: address!.lng },
+      ...basket,
       customer_note: note.trim() || undefined,
+      coupon_code: bill.quote!.coupon_code ?? undefined,
+      expected_total: bill.quote!.total,
     };
     const contents = JSON.stringify(body);
     if (key.current.basket !== contents)
       key.current = { basket: contents, value: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
-    const created = await api<Order>("CUSTOMER", "/orders", { body, headers: { "Idempotency-Key": key.current.value } });
+    const created = await api<Order>("CUSTOMER", "/orders", { body, headers: { "Idempotency-Key": key.current.value } }).catch((e: Error) => {
+      bill.again(); // a price or coupon may have changed since the bill was shown
+      void menu.reload();
+      throw e;
+    });
     // If the payment fails, the order's own page offers it again.
     await api("CUSTOMER", "/payments/checkout", { body: { order_id: created.id } }).catch(() => undefined);
     go(`/orders/${created.id}`, { replace: true });
@@ -597,18 +636,23 @@ function CheckoutForm() {
           <Link to={`/restaurants/${id}`}>{name}</Link>
         </h2>
         <Problem>{menu.error}</Problem>
-        <Lines items={items} counts={cart.items} change={(item, to) => store.put(cart.restaurant, item, to)} />
-        <dl className="bill">
-          <dt>Items</dt>
-          <dd>{rupees(total)}</dd>
-          <dt>Delivery</dt>
-          <dd>Free</dd>
-          <dt>To pay</dt>
-          <dd>{rupees(total)}</dd>
-        </dl>
+        <Lines picked={lines} change={(p, to) => store.put(cart.restaurant, p.item.id, to, p.line.options)} />
+        {signedIn && <CouponBox code={coupon} choose={setCoupon} problem={bill.quote?.coupon_problem} />}
+        {bill.quote ? (
+          <BillRows bill={bill.quote} label="To pay" />
+        ) : (
+          <>
+            <p className="sum">
+              <span>Food</span>
+              <strong>{rupees(worth(lines))}</strong>
+            </p>
+            <small>Delivery and GST are added once we know your address.</small>
+          </>
+        )}
+        <Problem>{bill.error}</Problem>
         {signedIn && (
-          <Action run={order} disabled={!address || !lines.length || !r?.is_open}>
-            {address ? `Pay ${rupees(total)} and order` : "Choose an address to order"}
+          <Action run={order} disabled={!ready || !bill.quote || bill.stale}>
+            {!address ? "Choose an address to order" : bill.quote ? `Pay ${rupees(bill.quote.total)} and order` : "Pay and order"}
           </Action>
         )}
         <small>Payments are in test mode. No money is taken.</small>
@@ -626,6 +670,74 @@ function CheckoutForm() {
         />
       )}
     </main>
+  );
+}
+
+/** The server's own bill for this basket. While a new one is on its way the old one is `stale`. */
+function useQuote(basket: string | null) {
+  const [got, setGot] = useState<{ basket: string; quote: Quote | null; error: string } | null>(null);
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    if (!basket) return setGot(null);
+    let current = true;
+    const timer = setTimeout(() => {
+      api<Quote>("CUSTOMER", "/orders/quote", { body: JSON.parse(basket) as object }).then(
+        (quote) => current && setGot({ basket, quote, error: "" }),
+        (e: Error) => current && setGot({ basket, quote: null, error: e.message }),
+      );
+    }, 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [basket, turn]);
+  return { quote: got?.quote ?? null, error: got?.error, stale: got?.basket !== basket, again: () => setTurn((t) => t + 1) };
+}
+
+type Offers = { coupons: { code: string; title: string; condition: string | null }[] };
+
+function CouponBox({ code, choose, problem }: { code: string; choose: (code: string) => void; problem?: string | null }) {
+  const { data } = usePoll<Offers>("CUSTOMER", "/coupons", 60_000);
+  if (code)
+    return (
+      <div className="coupon">
+        <p>
+          <Icon name="tag" size={18} /> <strong>{code}</strong>
+          <button type="button" className="quiet" onClick={() => choose("")}>
+            Remove
+          </button>
+        </p>
+        <Problem>{problem}</Problem>
+      </div>
+    );
+  return (
+    <div className="coupon">
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          choose(String(new FormData(e.currentTarget).get("code")).trim().toUpperCase());
+        }}
+      >
+        <input name="code" aria-label="Coupon code" placeholder="Coupon code" maxLength={20} pattern="\s*[A-Za-z0-9]+\s*" title="Letters and numbers only" required />
+        <button className="secondary">Apply</button>
+      </form>
+      {!!data?.coupons.length && (
+        <ul>
+          {data.coupons.map((c) => (
+            <li key={c.code}>
+              <button type="button" onClick={() => choose(c.code)}>
+                <b>{c.code}</b>
+                <span>
+                  {c.title}
+                  {c.condition && <small>{c.condition}</small>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
