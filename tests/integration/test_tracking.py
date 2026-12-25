@@ -2,11 +2,12 @@
 
 import json
 import queue
+import socket
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -101,7 +102,14 @@ def track(servers: list[str], shop: Shop) -> Track:
             ) as response,
         ):
             assert response.status_code == 200, response.read()
-            yield Stream(response)
+            try:
+                yield Stream(response)
+            finally:
+                # Hang up as a real client does. On Linux, only closing a socket that another
+                # thread is still reading would leave the connection open.
+                with suppress(OSError):
+                    sock = response.extensions["network_stream"].get_extra_info("socket")
+                    sock.shutdown(socket.SHUT_RDWR)
 
     return connect
 
