@@ -300,10 +300,10 @@ The following are the initial configuration contract. Values are defaults for lo
 | `OUTBOX_BATCH_SIZE` | `100` | No | Maximum events claimed per batch |
 | `LOG_LEVEL` | `INFO` | No | Structured log threshold |
 | `METRICS_ENABLED` | `true` | No | Exposes internal metrics endpoint |
-| `AI_PROVIDER` | `mock` | No | Provider adapter selection for AI support |
-| `AI_API_KEY` | Empty in mock mode | Conditional | LLM provider key; injected securely if real provider is enabled |
-| `AI_MODEL` | Provider-specific | Conditional | Selected model identifier |
-| `AI_REQUEST_TIMEOUT_SECONDS` | `20` | No | Bound LLM call duration |
+| `AI_PROVIDER` | `mock` | No | `mock` (no AI, template answers), `gemini`, or `groq` |
+| `AI_API_KEY` | Empty | Conditional | Provider key. Without one, answers come from the template |
+| `AI_MODEL` | Empty | No | Model name; empty uses the provider's default |
+| `AI_REQUEST_TIMEOUT_SECONDS` | `20` | No | Limit for one question, including every tool round |
 
 The deployment's values must be validated against the exact settings model. If an environment variable is intentionally renamed in implementation, update this document, `.env.example`, Compose, and the README together.
 

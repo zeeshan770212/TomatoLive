@@ -14,6 +14,7 @@ from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
+from app.modules.support.router import router as support_router
 from app.modules.tracking.hub import Hub
 from app.modules.tracking.router import router as tracking_router
 from app.observability import APP_INFO, RequestContextMiddleware, configure_logging
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
         locations_router,
         dispatch_router,
         tracking_router,
+        support_router,
         health.router,
     ):
         app.include_router(router)

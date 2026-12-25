@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     outbox_poll_interval_seconds: float = Field(1, gt=0)
     outbox_batch_size: int = Field(100, ge=1)
 
-    ai_provider: str = "mock"
+    ai_provider: Literal["mock", "gemini", "groq"] = "mock"
     ai_api_key: SecretStr | None = None
     ai_model: str | None = None
     ai_request_timeout_seconds: float = Field(20, gt=0)

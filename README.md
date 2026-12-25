@@ -3,8 +3,8 @@
 Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
 
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
-idempotent orders, signed payment webhooks, rider locations, dispatch, and live tracking with an
-ETA all work. AI support is not built yet. The plan is in
+idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
+and AI support all work. The simulator and rate limiting are not built yet. The plan is in
 [Document 09](docs/09-implementation-plan-and-backlog.md).
 
 ## Run it
@@ -95,6 +95,41 @@ use `fetch` and read the response body as a stream.
 The ETA is approximate: straight-line distance times 1.3, at 20 km/h. Before pickup it includes the
 trip to the restaurant and 3 minutes of handling. It is `null` when the rider's position is unknown.
 
+## Ask about an order
+
+```bash
+curl -s $API/api/support/ask -H "$CUSTOMER" -H "$JSON" -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"Why is it late?\"}" | jq
+```
+
+It works without an AI: answers are then written from the order data, and say
+`"generated_by": "template"`. To have an AI write them, get a free key from
+[Google AI Studio](https://aistudio.google.com/api-keys), set these in `.env`, and run
+`docker compose up -d` again:
+
+```
+AI_PROVIDER=gemini
+AI_API_KEY=<your key>
+AI_MODEL=gemini-3.5-flash-lite
+```
+
+`AI_PROVIDER=groq` also works, with a Groq key and model.
+
+- **Grounded:** the AI reads the order through six read-only tools. They take no order ID, so a
+  question cannot make it look at someone else's order.
+- **Checked:** an answer is replaced by the plain one if it used no tool, claims a status the order
+  is not in, or contains a number no tool returned. The check looks at wording, so it is a safety
+  net rather than a proof, and it rejects some correct answers too. In other languages it only
+  checks numbers and status names such as `DELIVERED`.
+- **Always answers:** the plain answer is also used if the AI fails, runs out of quota, or takes
+  over 20 seconds.
+- **Private:** the AI provider gets the question, status, times, distance, and ETA. It gets no
+  names, addresses, coordinates, or IDs, unless the customer types them. Google may use what free
+  accounts send, so use a paid plan for real customers.
+
+Admins can add `"mode": "DELAY_CLASSIFICATION"` to get the delay reason and its evidence. Fixed rules
+decide it, not the AI: the stage that ran furthest over its expected time is the reason. Each result
+is saved.
+
 ## How dispatch avoids double assignment
 
 - **One rider per order:** accepting locks the order, its dispatch session, the offer, and the
@@ -154,7 +189,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

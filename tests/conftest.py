@@ -15,6 +15,7 @@ os.environ.update(
     JWT_SECRET_KEY="test-only-jwt-secret-of-sufficient-length",
     PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test",
     ENABLE_EVAL_ENDPOINTS="true",
+    AI_PROVIDER="mock",
 )
 
 from app.config import Settings  # noqa: E402

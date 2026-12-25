@@ -1068,9 +1068,9 @@ Content-Type: application/json
 
 | Field | Type | Required | Rules |
 |---|---|---:|---|
-| `order_id` | UUID string | Yes for order-specific customer questions | Must be accessible to caller |
-| `question` | String | Yes | 1–2,000 characters |
-| `mode` | String | No | `CUSTOMER_SUPPORT` or `DELAY_CLASSIFICATION`; default based on role/endpoint policy |
+| `order_id` | UUID string | Yes, except for customers | Must be accessible to caller. A customer who leaves it out asks about their latest order |
+| `question` | String | Yes for `CUSTOMER_SUPPORT` | 1–2,000 characters |
+| `mode` | String | No | `CUSTOMER_SUPPORT` (default) or `DELAY_CLASSIFICATION` (admin only) |
 
 A customer cannot ask for arbitrary order IDs. The API derives the caller identity from JWT and applies order authorization before providing any data to the LLM tools.
 
@@ -1109,6 +1109,8 @@ The AI orchestrator may invoke only server-defined tools, such as:
 - `get_order_eta(order_id)`
 - `get_dispatch_diagnostics(order_id)`
 - `classify_delay(order_id)`
+
+As built, the tools take no arguments: the server binds them to one order after authorizing the caller, so the model cannot name another.
 
 Tool implementations enforce authorization independently; they must not trust an order ID simply because the LLM requested it. The model must not receive direct database credentials or arbitrary SQL execution.
 
@@ -1153,7 +1155,7 @@ The classification must be supported by timeline/dispatch evidence. Deterministi
 ### 16.7 Fallback and status check
 
 - **Model unavailable, timed out, or not configured:** return `200` with an answer built from the tool results by a fixed template, and `"generated_by": "template"`. Model-written answers carry `"generated_by": "model"`.
-- **Status check:** before returning a model answer, the server compares any order status it states with the status from the tools. On a mismatch, or if the model answered without calling a tool, the answer is discarded and the template answer is returned.
+- **Status check:** before returning a model answer, the server compares any order status it states with the status from the tools. The same applies to numbers no tool returned and arrival times that differ from the ETA. On a mismatch, or if the model answered without calling a tool, the answer is discarded and the template answer is returned.
 
 ---
 
