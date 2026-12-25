@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     eval_max_customers: int = Field(1000, ge=1)
     eval_token_expire_minutes: int = Field(1440, ge=1)
 
+    enable_demo: bool = False
+
     rate_limit_enabled: bool = True
     rate_limit_user_per_minute: int = Field(600, ge=1)
     rate_limit_location_per_minute: int = Field(120, ge=1)
@@ -106,6 +108,8 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET_KEY must be a unique value of at least 32 characters")
         if self.app_env == "production" and self.enable_eval_endpoints:
             raise ValueError("ENABLE_EVAL_ENDPOINTS must be false in production")
+        if self.app_env == "production" and self.enable_demo:
+            raise ValueError("ENABLE_DEMO must be false in production")
         # The brief fixes both values, so a stray override must not reach the evaluators.
         if self.app_env == "evaluation" and (
             self.dispatch_offer_timeout_seconds != 30 or self.rider_offline_seconds != 60

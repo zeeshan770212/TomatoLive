@@ -210,6 +210,18 @@ def last_position(rider_id: object) -> LastPosition | None:
     )
 
 
+def online_positions() -> dict[str, tuple[float, float]]:
+    """(lat, lng) of every rider who pinged recently, by rider ID."""
+    client = get_redis()
+    seconds, _ = client.time()
+    oldest = (seconds - get_settings().rider_offline_seconds) * 1000
+    members = [str(m) for m in client.zrangebyscore(RIDERS_LAST_SEEN, oldest, "+inf")]
+    if not members:
+        return {}
+    points = client.geopos(RIDERS_GEO, *members)
+    return {m: (p[1], p[0]) for m, p in zip(members, points, strict=True) if p}
+
+
 def _record(position: Position, script: Script, pipe: Pipeline | None = None) -> list[str]:
     settings = get_settings()
     accuracy = position.accuracy_m

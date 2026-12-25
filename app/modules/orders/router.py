@@ -3,7 +3,7 @@ import re
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse
 
 from app.api.types import errors
@@ -11,11 +11,12 @@ from app.errors import BadRequestError, InvalidInputError
 from app.infrastructure.database import transaction
 from app.models import Order
 from app.modules.auth.dependencies import CurrentCustomer, CurrentUser
-from app.modules.orders import creation, transitions
+from app.modules.orders import creation, listing, transitions
 from app.modules.orders.access import check_access, order_not_found
 from app.modules.orders.schemas import (
     CreateOrderRequest,
     OrderResponse,
+    OrdersResponse,
     UpdateOrderStatusRequest,
 )
 from app.modules.orders.view import order_response
@@ -55,6 +56,18 @@ def create_order(
         raise InvalidInputError("Idempotency-Key must be 1 to 128 visible ASCII characters")
     status, response = creation.create_order(customer.user_id, key, body)
     return JSONResponse(response, status)
+
+
+@router.get("", summary="List your orders", responses=errors(401))
+def list_orders(
+    user: CurrentUser,
+    active: Annotated[
+        bool | None, Query(description="Only unfinished (`true`) or finished (`false`) orders")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> OrdersResponse:
+    """Newest first. Customers, restaurants, and riders see their own; admins see all."""
+    return OrdersResponse(orders=listing.list_orders(user, active, limit))
 
 
 @router.get("/{order_id}", summary="Read an order", responses=errors(401, 403, 404))

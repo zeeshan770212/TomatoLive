@@ -840,7 +840,6 @@ Unless required by later evaluation clarification, the following are not part of
 - multi-order batching and route optimization;
 - surge pricing or incentive calculation;
 - advanced fraud detection;
-- a full customer/restaurant/rider frontend;
 - high-availability multi-region deployment.
 
 The backend must still expose the APIs and operational hooks necessary for the assignment's automated tests.

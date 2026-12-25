@@ -1,10 +1,14 @@
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
+from pydantic import BaseModel
 
 from app.api.types import errors
 from app.config import get_settings
 from app.errors import PayloadTooLargeError
+from app.modules.auth.dependencies import CurrentCustomer
+from app.modules.payments import checkout
 from app.modules.payments.provider import verify_signature
 from app.modules.payments.schemas import (
     PaymentWebhookRequest,
@@ -14,6 +18,10 @@ from app.modules.payments.schemas import (
 from app.modules.payments.service import process_event
 
 router = APIRouter(prefix="/api/payments", tags=["payments"])
+
+
+class CheckoutRequest(BaseModel):
+    order_id: uuid.UUID
 
 
 MAX_BODY_BYTES = 64 * 1024
@@ -61,3 +69,11 @@ def webhook(
         settings.payment_webhook_tolerance_seconds,
     )
     return process_event(parse_event(body), body, signed_at)
+
+
+@router.post("/checkout", summary="Pay for an order (mock)", responses=errors(401, 403, 404, 409))
+def pay(body: CheckoutRequest, customer: CurrentCustomer) -> PaymentWebhookResponse:
+    """Stands in for the mock provider's payment page. No money moves: the server signs a
+    `payment.succeeded` event and handles it exactly like one sent to the webhook.
+    Paying again changes nothing."""
+    return checkout.pay(customer, body.order_id)

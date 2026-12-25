@@ -61,6 +61,13 @@ class OrderItemResponse(BaseModel):
     subtotal: Money
 
 
+class OrderRestaurant(BaseModel):
+    name: str
+    address: str
+    lat: float
+    lng: float
+
+
 class OrderResponse(BaseModel):
     id: uuid.UUID
     status: OrderStatus
@@ -68,6 +75,7 @@ class OrderResponse(BaseModel):
     currency: str
     payment_status: PaymentStatus
     restaurant_id: uuid.UUID
+    restaurant: OrderRestaurant
     rider_id: uuid.UUID | None = Field(description="Assigned rider, once there is one")
     items: list[OrderItemResponse]
     delivery_address: DeliveryAddress | None = Field(
@@ -82,3 +90,7 @@ class OrderResponse(BaseModel):
     picked_up_at: UtcDatetime | None
     delivered_at: UtcDatetime | None
     cancelled_at: UtcDatetime | None
+
+
+class OrdersResponse(BaseModel):
+    orders: list[OrderResponse]

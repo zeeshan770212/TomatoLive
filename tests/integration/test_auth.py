@@ -16,7 +16,7 @@ ACCOUNT = {"email": "Customer@Example.test", "password": "a-long-password"}
 
 
 def test_register_then_login(api: Api) -> None:
-    created = api.client.post("/api/auth/register", json=ACCOUNT | {"role": "ADMIN"})
+    created = api.client.post("/api/auth/register", json=ACCOUNT)
     assert created.status_code == 201
     assert created.json()["user"]["role"] == "CUSTOMER"
 

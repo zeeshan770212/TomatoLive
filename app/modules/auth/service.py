@@ -7,12 +7,23 @@ from sqlalchemy.dialects.postgresql import insert
 from app.config import get_settings
 from app.errors import ConflictError, UnauthorizedError
 from app.infrastructure.database import transaction
-from app.models import User
-from app.modules.auth.schemas import AuthUser, TokenResponse
+from app.models import Restaurant, Rider, User
+from app.modules.auth.dependencies import Principal
+from app.modules.auth.schemas import (
+    AuthUser,
+    ProfileResponse,
+    RestaurantProfile,
+    SignUpRequest,
+    TokenResponse,
+)
 from app.modules.auth.security import create_token, hash_password, verify_password
 
+RIDER_CAPACITY = 2
 
-def create_user(email: str, password: str, role: str) -> uuid.UUID:
+
+def create_user(
+    email: str, password: str, role: str, restaurant: RestaurantProfile | None = None
+) -> uuid.UUID:
     password_hash = hash_password(password)  # slow on purpose, so done before the transaction
     with transaction() as session:
         user_id = session.scalar(
@@ -21,13 +32,50 @@ def create_user(email: str, password: str, role: str) -> uuid.UUID:
             .on_conflict_do_nothing()
             .returning(User.id)
         )
+        # In the same transaction, so an account never exists without its profile.
+        if user_id and restaurant:
+            session.add(
+                Restaurant(
+                    user_id=user_id,
+                    name=restaurant.name,
+                    address_text=restaurant.address,
+                    latitude=restaurant.lat,
+                    longitude=restaurant.lng,
+                )
+            )
+        elif user_id and role == "RIDER":
+            session.add(Rider(user_id=user_id, capacity=RIDER_CAPACITY))
     if user_id is None:
         raise ConflictError("This email is already registered", code="EMAIL_ALREADY_REGISTERED")
     return user_id
 
 
-def register_customer(email: str, password: str) -> TokenResponse:
-    return _issue(create_user(email, password, "CUSTOMER"), "CUSTOMER")
+def sign_up(request: SignUpRequest) -> TokenResponse:
+    user_id = create_user(request.email, request.password, request.role, request.restaurant)
+    return _issue(user_id, request.role)
+
+
+def profile(principal: Principal) -> ProfileResponse:
+    with transaction() as session:
+        user = session.get_one(User, principal.user_id)
+        restaurant = (
+            session.get(Restaurant, principal.restaurant_id) if principal.restaurant_id else None
+        )
+    return ProfileResponse(
+        id=user.id,
+        role=user.role,
+        email=user.email,
+        restaurant_id=principal.restaurant_id,
+        restaurant=RestaurantProfile(
+            name=restaurant.name,
+            address=restaurant.address_text,
+            lat=restaurant.latitude,
+            lng=restaurant.longitude,
+        )
+        if restaurant
+        else None,
+        rider_id=principal.rider_id,
+    )
 
 
 def login(email: str, password: str) -> TokenResponse:

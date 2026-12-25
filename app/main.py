@@ -5,13 +5,16 @@ from fastapi import FastAPI
 
 from app.api import health, metrics
 from app.api.types import errors
+from app.api.web import mount_web
 from app.config import get_settings
 from app.errors import register_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.catalog.router import router as catalog_router
+from app.modules.demo.router import router as demo_router
 from app.modules.dispatch.router import router as dispatch_router
 from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
+from app.modules.operations.router import router as operations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
 from app.modules.support.router import router as support_router
@@ -51,15 +54,19 @@ def create_app() -> FastAPI:
         dispatch_router,
         tracking_router,
         support_router,
+        operations_router,
         health.router,
     ):
         app.include_router(router)
     if settings.enable_eval_endpoints:
         app.include_router(evaluation_router)
 
+    if settings.enable_demo:
+        app.include_router(demo_router)
     if settings.metrics_enabled:
         app.include_router(metrics.router)
 
+    mount_web(app)
     return app
 
 

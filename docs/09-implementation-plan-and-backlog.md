@@ -176,6 +176,8 @@ Left for later phases by design:
 
 Known limits: the wording check covers English status claims only, and the expected stage durations behind delay reasons are assumptions, because the brief sets no service levels.
 
+**Web apps (2026-12-25): done locally.** Added after the original plan, which had no frontend: customer, restaurant, rider, and operations pages, plus the endpoints they need (Document 06, Section 4). 447 tests pass on macOS and Linux. One order was taken from basket to delivered by hand through all four pages on the live Compose stack, with the map, ETA, and AI support updating. The pages have no automated browser tests.
+
 ### WP-0 — Repository and engineering foundation
 
 Goal: create a reproducible Python project and a minimal application that can be built, started, linted, and tested.

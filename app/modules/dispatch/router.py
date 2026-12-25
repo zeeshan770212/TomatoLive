@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from app.api.types import errors
 from app.errors import ForbiddenError
 from app.modules.auth.dependencies import Principal, require
-from app.modules.dispatch import offers
+from app.modules.dispatch import dashboard, offers
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
 
@@ -26,6 +26,10 @@ class AcceptOfferResponse(BaseModel):
     order_id: uuid.UUID
     status: Literal["ACCEPTED"] = "ACCEPTED"
     assignment_id: uuid.UUID
+
+
+class RiderSettings(BaseModel):
+    accepting_orders: bool
 
 
 def _own_profile(
@@ -48,6 +52,20 @@ def list_offers(rider_id: uuid.UUID, _: OwnProfile) -> RiderOffersResponse:
             for offer_id, order_id in offers.open_offers(rider_id)
         ]
     )
+
+
+@router.get(
+    "/{rider_id}/dashboard", summary="Offers and current orders", responses=errors(401, 403)
+)
+def get_dashboard(rider_id: uuid.UUID, _: OwnProfile) -> dashboard.RiderDashboard:
+    """What the rider app shows. An offer has only what is needed to decide on it."""
+    return dashboard.load(rider_id)
+
+
+@router.patch("/{rider_id}", summary="Start or stop receiving offers", responses=errors(401, 403))
+def change_settings(rider_id: uuid.UUID, body: RiderSettings, rider: OwnProfile) -> RiderSettings:
+    dashboard.set_accepting(rider, body.accepting_orders)
+    return body
 
 
 @router.post(

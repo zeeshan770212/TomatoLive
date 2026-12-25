@@ -1,6 +1,7 @@
 # Tomato Live
 
-Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
+Food delivery for one city: orders, payments, rider dispatch, and live tracking, with web apps for
+customers, restaurants, riders, and operations.
 
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
 idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
@@ -18,6 +19,7 @@ docker compose up --build --wait
 
 | URL | Purpose |
 |---|---|
+| <http://localhost:8000> | The web apps |
 | <http://localhost:8000/docs> | OpenAPI documentation |
 | <http://localhost:8000/health/live> | The process is running |
 | <http://localhost:8000/health/ready> | PostgreSQL and Redis are reachable |
@@ -26,7 +28,30 @@ docker compose up --build --wait
 One image runs four processes: `api`, `worker`, `scheduler`, and a one-shot `migrate` that
 finishes before the others start. PostgreSQL and Redis are not published to the host.
 
-## Try an order
+## The web apps
+
+| Page | For |
+|---|---|
+| `/customer` | Browse, order, pay, follow the rider on a map, ask AI support |
+| `/restaurant` | Accept orders, mark food ready, edit the menu |
+| `/rider` | Go online, accept offers, pick up and deliver |
+| `/ops` | See every online rider and active order, and why one is late (admins only) |
+| `/demo` | All four side by side, signed in for you |
+
+`/demo` and the "Continue with a demo account" buttons need `ENABLE_DEMO=true` in `.env`. They give
+anyone who opens the page an account, including an admin one, so never use them with real customers.
+
+In `/demo`: put the rider online, order something, pay, then accept it and mark it ready in the
+kitchen. The rider app simulates its movement by default. Under "Ride settings" it can use the
+device's GPS instead, or accept and deliver by itself.
+
+Payment is a mock: the Pay button makes the server sign a `payment.succeeded` event and process it
+exactly like a webhook. Maps come from OpenStreetMap, so they need an internet connection.
+
+To work on the pages with live reload, start the stack, then run `npm install` and `npm run dev` in
+`web/`.
+
+## Try an order with curl
 
 Set `ENABLE_EVAL_ENDPOINTS=true` in `.env` and restart, then run this with `jq` installed:
 
@@ -63,7 +88,8 @@ curl -s $API/api/orders/$ORDER_ID/status -H "$RIDER" -H "$JSON" -d '{"status":"D
 
 Riders go offline 60 seconds after their last ping, so run it in one go.
 
-Customers can register at `/api/auth/register`. To create an admin:
+Customers, restaurants, and riders can register in the web apps or at `/api/auth/register`. To create
+an admin:
 
 ```bash
 docker compose exec api python -m app.modules.auth.create_admin admin@example.com
@@ -189,7 +215,8 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `demo`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
+| `web/` | The web apps: React and TypeScript, built into the image and served by the API |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

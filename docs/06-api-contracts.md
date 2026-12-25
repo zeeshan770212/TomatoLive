@@ -166,7 +166,16 @@ The assignment does not prescribe registration or login paths, but a runnable ba
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/auth/register` | Register a customer account; role escalation is not allowed |
+| `POST` | `/api/auth/register` | Register a customer, restaurant, or rider; `ADMIN` is refused |
+| `GET` | `/api/auth/me` | The caller's account and profile IDs |
+| `GET` | `/api/restaurants` | Restaurants with something on sale |
+| `POST`, `PATCH` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}` | Add or change a dish; the restaurant itself only |
+| `GET` | `/api/orders` | The caller's own orders; admins see all |
+| `POST` | `/api/payments/checkout` | Mock payment page: signs and processes a success event |
+| `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
+| `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
+| `GET` | `/api/operations/overview` | Counts, online riders, active orders; admins only |
+| `GET`, `POST` | `/api/demo`, `/api/demo/session` | Demo accounts; only with `ENABLE_DEMO=true` |
 | `POST` | `/api/auth/login` | Verify credentials and issue an access token |
 
 Restaurant, rider, and admin identities should be provisioned through controlled setup/admin seed flows, not by allowing public self-registration with privileged roles. A refresh-token endpoint is not needed for the initial assignment unless token renewal is implemented deliberately.
