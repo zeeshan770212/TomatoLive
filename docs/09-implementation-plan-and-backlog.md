@@ -155,6 +155,16 @@ Left for later phases by design:
 | Ignored offers | All 26 expired within 1 second of the deadline and moved on |
 | Worker and scheduler killed, job queue wiped | Every order had an offer 1 second after restart |
 
+**WP-7 status, live tracking (2026-12-25): done locally.** The rest of Phase E is AI support (WP-8). 185 integration tests pass; the tracking ones read streams over HTTP from two real servers. Twelve deliberate bugs were each caught. On the live Compose stack, on a laptop, with 100 riders pinging every 2 seconds and 500 open streams on one API process:
+
+| Check | Result |
+|---|---|
+| Ping sent to customer receiving it | p50 5 ms, p95 139 ms |
+| Status change to customer receiving it | p50 1.1 s, max 1.9 s (the outbox is polled every second) |
+| Redis restarted | All 500 streams sent a fresh snapshot 1.6 s after it was back |
+| 80 orders delivered | All 400 of their streams closed; the other 100 stayed open |
+| API stopped with 100 streams open | Exited in 3.3 s |
+
 ### WP-0 — Repository and engineering foundation
 
 Goal: create a reproducible Python project and a minimal application that can be built, started, linted, and tested.

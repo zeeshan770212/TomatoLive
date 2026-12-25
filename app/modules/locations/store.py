@@ -7,7 +7,7 @@ change together, and every age is measured by the Redis clock.
 import logging
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from redis.client import Pipeline
@@ -175,6 +175,39 @@ def nearby_online(lat: float, lng: float, radius_m: int, limit: int) -> list[Nea
         NearbyRider(uuid.UUID(member), round(float(distance)))
         for member, distance in zip(flat[::2], flat[1::2], strict=True)
     ]
+
+
+@dataclass(frozen=True)
+class LastPosition:
+    lat: float
+    lng: float
+    received_at_ms: int
+    is_stale: bool
+    low_accuracy: bool
+
+    def as_stale(self) -> "LastPosition":
+        return replace(self, is_stale=True)
+
+
+def last_position(rider_id: object) -> LastPosition | None:
+    """Where the rider was last seen, or None if that was too long ago to be kept."""
+    settings = get_settings()
+    with get_redis().pipeline(transaction=False) as pipe:
+        pipe.hgetall(rider_location_key(rider_id))
+        pipe.time()
+        stored, (seconds, micros) = pipe.execute()
+    if not stored:
+        return None
+    received_at_ms = int(stored["received_at_ms"])
+    age_ms = seconds * 1000 + micros // 1000 - received_at_ms
+    return LastPosition(
+        lat=float(stored["lat"]),
+        lng=float(stored["lng"]),
+        received_at_ms=received_at_ms,
+        is_stale=age_ms > settings.rider_offline_seconds * 1000,
+        low_accuracy=float(stored.get("accuracy_m", 0))
+        > settings.rider_location_max_accuracy_meters,
+    )
 
 
 def _record(position: Position, script: Script, pipe: Pipeline | None = None) -> list[str]:

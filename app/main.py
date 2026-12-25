@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api import health, metrics
@@ -11,7 +14,17 @@ from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
+from app.modules.tracking.hub import Hub
+from app.modules.tracking.router import router as tracking_router
 from app.observability import APP_INFO, RequestContextMiddleware, configure_logging
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.tracking = hub = Hub(get_settings().redis_url.get_secret_value())
+    hub.start()
+    yield
+    await hub.stop()
 
 
 def create_app() -> FastAPI:
@@ -24,6 +37,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="Order dispatch and live tracking for a single-city delivery service.",
         responses=errors(422),
+        lifespan=_lifespan,
     )
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
@@ -34,6 +48,7 @@ def create_app() -> FastAPI:
         payments_router,
         locations_router,
         dispatch_router,
+        tracking_router,
         health.router,
     ):
         app.include_router(router)

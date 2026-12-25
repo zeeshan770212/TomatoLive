@@ -1200,7 +1200,7 @@ The v1 stream may emit:
 - `location`
 - `eta`
 - `status`
-- `tracking_state`
+- `location_stale`
 - `heartbeat`
 
 Example:
@@ -1224,6 +1224,8 @@ Event payload definitions and complete examples are in Document 05. Each event m
 - On reconnect, obtain a fresh authoritative snapshot and resume live delivery.
 
 Redis Pub/Sub is transient. V1 does not promise replay of every missed GPS ping. The snapshot is the recovery mechanism. Durable order status and assignment changes remain represented in PostgreSQL and the transactional outbox.
+
+The stream also closes when the access token expires; reconnect with a new token. `503 TRACKING_UNAVAILABLE` means Redis cannot be reached or the process has reached its connection limit.
 
 ### 17.7 Terminal states
 

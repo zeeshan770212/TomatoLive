@@ -21,6 +21,7 @@ _DUMMY_HASH = _hasher.hash("no-such-account")
 class TokenClaims:
     user_id: uuid.UUID
     role: str
+    expires_at: int  # Unix seconds
 
 
 def hash_password(password: str) -> str:
@@ -57,7 +58,7 @@ def read_token(token: str) -> TokenClaims:
         raise unauthorized("The access token is invalid or has expired") from exc
     if claims["role"] not in ROLES:
         raise unauthorized("The access token is invalid or has expired")
-    return TokenClaims(user_id, claims["role"])
+    return TokenClaims(user_id, claims["role"], claims["exp"])
 
 
 def unauthorized(message: str) -> UnauthorizedError:

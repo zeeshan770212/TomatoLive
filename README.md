@@ -2,9 +2,9 @@
 
 Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
 
-**Status:** Phases A to D. An order can go from placed to delivered: accounts, menus, idempotent
-orders, signed payment webhooks, live rider locations, and dispatch all work. Customer tracking and
-AI support are not built yet. The plan is in
+**Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
+idempotent orders, signed payment webhooks, rider locations, dispatch, and live tracking with an
+ETA all work. AI support is not built yet. The plan is in
 [Document 09](docs/09-implementation-plan-and-backlog.md).
 
 ## Run it
@@ -69,6 +69,32 @@ Customers can register at `/api/auth/register`. To create an admin:
 docker compose exec api python -m app.modules.auth.create_admin admin@example.com
 ```
 
+## Track an order live
+
+`GET /api/orders/{id}/track` is a Server-Sent Events stream. Run this before the restaurant accepts
+the order above to watch everything arrive:
+
+```bash
+curl -N $API/api/orders/$ORDER_ID/track -H "$CUSTOMER"
+```
+
+| Event | Sent |
+|---|---|
+| `snapshot` | First, and again whenever the server may have missed something |
+| `status` | On each status change, within one to two seconds |
+| `assignment` | When a rider accepts |
+| `location` | With every rider ping |
+| `eta` | With every rider ping, and on assignment and pickup |
+| `location_stale` | When the rider has been silent for 60 seconds |
+| `heartbeat` | Every 15 seconds |
+
+The stream closes after `DELIVERED` or `CANCELLED`. After any other disconnect, reconnect and the new
+`snapshot` has the current state. Browsers' `EventSource` cannot send the `Authorization` header, so
+use `fetch` and read the response body as a stream.
+
+The ETA is approximate: straight-line distance times 1.3, at 20 km/h. Before pickup it includes the
+trip to the restaurant and 3 minutes of handling. It is `null` when the rider's position is unknown.
+
 ## How dispatch avoids double assignment
 
 - **One rider per order:** accepting locks the order, its dispatch session, the offer, and the
@@ -128,7 +154,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

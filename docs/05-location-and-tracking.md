@@ -630,7 +630,8 @@ event: location_stale
 data: {
   "rider_id": "rider_101",
   "last_observed_at": "2026-12-21T14:47:00Z",
-  "tracking_state": "LOCATION_STALE"
+  "tracking_state": "LOCATION_STALE",
+  "eta": null
 }
 ```
 
@@ -707,6 +708,8 @@ Do not open an independent Redis Pub/Sub TCP connection for every SSE client if 
 
 A simpler per-connection implementation may be acceptable for the first local prototype, but the interface should allow a shared manager so connection scaling does not require a redesign.
 
+**v1 implementation:** the shared manager is `app/modules/tracking/hub.py`, with one Pub/Sub connection per API process. After that connection is lost, it resubscribes and tells every open stream to send a new `snapshot`.
+
 ### 13.5 Multi-instance behaviour
 
 All API instances use the same Redis Pub/Sub infrastructure. A location event published by the instance receiving a rider ping can be received by the instance hosting the customer's SSE connection.
@@ -758,6 +761,8 @@ If an API process loses its Redis Pub/Sub connection:
 - the server closes the stream so the client reconnects if it cannot safely restore the stream.
 
 Do not pretend that Pub/Sub delivered messages while disconnected. The latest snapshot repairs the state gap.
+
+Order events are delivered at least once and can arrive late, so a stream only forwards a status that moves the order forward from what it last sent.
 
 ### 14.4 Terminal order states
 
@@ -862,7 +867,7 @@ The restaurant leg and pickup handling buffer are no longer included.
 
 - Round `minutes` upward so the API does not imply more precision than the estimate supports.
 - Apply configurable minimum and maximum bounds to avoid nonsensical output.
-- Return `null` rather than a fabricated number when the rider location is missing/stale or a required coordinate is unavailable.
+- Return `null` rather than a fabricated number when the rider location is missing, stale, or low accuracy, or a required coordinate is unavailable.
 - Do not return negative ETA values.
 - Include `calculated_at`, `phase`, `target`, and `is_approximate=true` in the event.
 

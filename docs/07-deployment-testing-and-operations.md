@@ -1237,7 +1237,8 @@ Use Prometheus-compatible counters, gauges, and histograms. Initial metrics incl
 | `rider_active_orders` | Gauge | Capacity usage |
 | `tracking_sse_connections_active` | Gauge | Open tracking streams |
 | `tracking_events_dropped_total` | Counter | Realtime backpressure drops |
-| `tracking_eta_calculations_total` | Counter | ETA calculation outcomes |
+| `tracking_sse_disconnects_total` | Counter | Closed streams by reason |
+| `tracking_pubsub_reconnects_total` | Counter | Lost Pub/Sub connections |
 | `payment_webhook_invalid_total` | Counter | Invalid signature/timestamp events |
 | `payment_webhook_duplicate_total` | Counter | Duplicate events |
 | `outbox_pending_events` | Gauge | Pending publication backlog |
