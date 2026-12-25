@@ -145,7 +145,15 @@ Left for later phases by design:
 | 150 of 200 riders silent for 60 seconds | Removed from search; the other 50 stayed online |
 | 6,000 pings through one API process | 830 per second, p95 81 ms, while other tests were running |
 
-The `dispatch.order` job currently only checks that the order still needs a rider. Creating offers is Phase D.
+**Phase D status (2026-12-25): exit gate met locally.** 168 integration tests pass, including races for duplicate jobs, repeated accepts, the last free slot, the deadline, and cancellation. After every dispatch test the database is checked for nine invariants. Fourteen deliberate bugs were planted; the tests caught thirteen, and a new test now catches the last. On the live Compose stack, on a laptop, with every accept sent twice and about one offer in ten ignored:
+
+| Check | Result |
+|---|---|
+| 100 riders, 300 orders in 60 seconds | All 300 delivered; no order had two riders; no rider held more than 2 |
+| `READY` to first offer | p50 0.43 s, p95 0.83 s, max 1.03 s |
+| `READY` to assigned | p50 1.03 s, p95 31.4 s (orders whose first rider ignored the offer) |
+| Ignored offers | All 26 expired within 1 second of the deadline and moved on |
+| Worker and scheduler killed, job queue wiped | Every order had an offer 1 second after restart |
 
 ### WP-0 — Repository and engineering foundation
 

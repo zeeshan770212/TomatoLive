@@ -48,6 +48,17 @@ celery_app.conf.update(
             "schedule": settings.outbox_poll_interval_seconds,
             "options": {"expires": 5},
         },
+        # Expires unanswered offers, so the next rider is asked within about a second.
+        "recover-dispatch": {
+            "task": "dispatch.recover",
+            "schedule": 1.0,
+            "options": {"expires": 5},
+        },
+        "check-dispatch-invariants": {
+            "task": "dispatch.check_invariants",
+            "schedule": 60.0,
+            "options": {"expires": 30},
+        },
         "sweep-offline-riders": {
             "task": "locations.sweep",
             "schedule": float(settings.rider_location_sweep_interval_seconds),

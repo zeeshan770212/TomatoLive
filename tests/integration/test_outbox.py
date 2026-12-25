@@ -16,8 +16,8 @@ from app.api import metrics
 from app.infrastructure.database import transaction
 from app.infrastructure.outbox import enqueue_order_event
 from app.infrastructure.redis import get_redis, order_channel
-from app.models import DispatchOffer, DispatchSession, OutboxEvent
-from app.modules.dispatch.service import start_dispatch
+from app.models import OutboxEvent
+from app.modules.dispatch.engine import Outcome
 from app.workers import publisher, tasks
 from app.workers.celery_app import celery_app
 from app.workers.publisher import publish_pending
@@ -156,15 +156,20 @@ def test_crash_after_sending_causes_a_repeat_not_a_loss(monkeypatch: pytest.Monk
     assert first["id"] == second["id"]  # consumers can recognise the repeat
 
 
-def test_repeated_jobs_change_nothing(shop: Shop) -> None:
-    order_id = uuid.UUID(shop.order_at("READY")["id"])
-    assert [start_dispatch(order_id) for _ in range(3)] == [True] * 3
-    with transaction() as session:
-        assert session.scalars(select(DispatchSession.status)).one() == "SEARCHING"
-        assert session.scalar(select(DispatchOffer)) is None
-    shop.api.status(shop.restaurant, str(order_id), "CANCELLED")
-    assert start_dispatch(order_id) is False
-    assert start_dispatch(uuid.uuid4()) is False
+def test_retries_and_assignments_are_published(shop: Shop) -> None:
+    order_id, rider_id = uuid.uuid4(), str(uuid.uuid4())
+    with get_redis().pubsub(ignore_subscribe_messages=True) as listener:
+        listener.subscribe(order_channel(order_id))
+        listener.get_message(timeout=1)
+        with transaction() as session:
+            enqueue_order_event(session, order_id, "DISPATCH_RETRY")
+            enqueue_order_event(session, order_id, "RIDER_ASSIGNED", rider_id=rider_id)
+        assert publish_pending() == 2
+        message = listener.get_message(timeout=1)
+    assert [job["task"] for job in queued()] == ["dispatch.order"]
+    assert message is not None
+    content = json.loads(message["data"])
+    assert (content["event"], content["data"]["rider_id"]) == ("assignment", rider_id)
 
 
 def test_status_changes_reach_subscribers(shop: Shop) -> None:
@@ -211,12 +216,12 @@ def test_a_real_worker_runs_the_job(shop: Shop, monkeypatch: pytest.MonkeyPatch)
     received: list[uuid.UUID] = []
     done = threading.Event()
 
-    def record(value: uuid.UUID) -> bool:
+    def record(value: uuid.UUID) -> Outcome:
         received.append(value)
         done.set()
-        return True
+        return Outcome.OFFERED
 
-    monkeypatch.setattr(tasks, "start_dispatch", record)
+    monkeypatch.setattr(tasks, "dispatch", record)
     publish_pending()
     with start_worker(
         celery_app, pool="solo", queues=["dispatch"], perform_ping_check=False, loglevel="ERROR"
@@ -229,4 +234,6 @@ def test_a_real_worker_runs_the_job(shop: Shop, monkeypatch: pytest.MonkeyPatch)
 def test_schedule_only_names_real_tasks() -> None:
     schedule = celery_app.conf.beat_schedule.values()
     assert {entry["task"] for entry in schedule} <= set(celery_app.tasks)
-    assert {"outbox.publish", "locations.sweep"} <= {entry["task"] for entry in schedule}
+    assert {"outbox.publish", "locations.sweep", "dispatch.recover"} <= {
+        entry["task"] for entry in schedule
+    }

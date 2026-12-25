@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.errors import register_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.catalog.router import router as catalog_router
+from app.modules.dispatch.router import router as dispatch_router
 from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
 from app.modules.orders.router import router as orders_router
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
         orders_router,
         payments_router,
         locations_router,
+        dispatch_router,
         health.router,
     ):
         app.include_router(router)

@@ -621,6 +621,8 @@ A repeated completion or cancellation sees a terminal assignment state and must 
 
 ## 13. Offer timeout and expiry
 
+**v1 implementation:** the sweeper in Section 13.3 runs every second and is the only expiry mechanism. The optional delayed task in Section 13.2 is not used, because the sweeper is fast enough and survives restarts.
+
 ### 13.1 Deadline
 
 Each offer has a database-generated deadline:
@@ -671,7 +673,7 @@ For each due offer:
 3. Lock the offer row.
 4. Confirm offer status is `PENDING` and `expires_at <= clock_timestamp()`.
 5. Change offer status to `EXPIRED` and set `responded_at`.
-6. If the order remains `READY`, session remains `OFFER_PENDING`, and no active assignment exists, change session to `SEARCHING` and set `next_attempt_at` to the current database time.
+6. If the order remains `READY`, session remains `OFFER_PENDING`, and no active assignment exists, change session to `SEARCHING` and set `next_attempt_at` 30 seconds ahead. If the job has not run by then it was lost, and the sweeper sends another.
 7. Insert `OFFER_EXPIRED` and dispatch-retry outbox events as appropriate.
 8. Commit.
 
@@ -933,7 +935,7 @@ Recommended Prometheus metrics:
 | `dispatch_offers_expired_total` | Counter | Offers expired |
 | `dispatch_offers_rejected_total` | Counter | Offers rejected |
 | `dispatch_no_candidate_total` | Counter | Searches with no eligible candidate |
-| `dispatch_assignment_conflicts_total` | Counter | Assignment attempts rejected by invariant checks |
+| `dispatch_assignment_conflict_total` | Counter | Assignment attempts rejected by invariant checks |
 | `dispatch_assignment_latency_seconds` | Histogram | READY-to-assignment duration |
 | `dispatch_offer_response_seconds` | Histogram | Offer creation-to-response duration |
 | `dispatch_queue_wait_seconds` | Histogram | Queue enqueue-to-worker-start duration |

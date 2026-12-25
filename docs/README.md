@@ -32,4 +32,4 @@ When implementation reveals that a design decision must change, update the ownin
 
 ## Implementation status
 
-Document 09 is a plan, not implementation evidence. Tasks are complete only when the code, tests, and acceptance evidence described by the task exist. Phases A to C (foundation, identity, orders, payments, background events, and rider locations) are implemented; [Document 09, Section 6](09-implementation-plan-and-backlog.md) records the evidence. See the repository [README](../README.md) for how to run it.
+Document 09 is a plan, not implementation evidence. Tasks are complete only when the code, tests, and acceptance evidence described by the task exist. Phases A to D (foundation, identity, orders, payments, background events, rider locations, and dispatch) are implemented; [Document 09, Section 6](09-implementation-plan-and-backlog.md) records the evidence. See the repository [README](../README.md) for how to run it.

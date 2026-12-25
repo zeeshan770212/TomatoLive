@@ -2,9 +2,9 @@
 
 Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
 
-**Status:** Phases A to C. Accounts, roles, menus, idempotent orders, the order state machine,
-signed payment webhooks, background event delivery, and live rider locations work. Dispatch,
-customer tracking, and AI support are not built yet, so an order currently stops at `READY`. The plan is in
+**Status:** Phases A to D. An order can go from placed to delivered: accounts, menus, idempotent
+orders, signed payment webhooks, live rider locations, and dispatch all work. Customer tracking and
+AI support are not built yet. The plan is in
 [Document 09](docs/09-implementation-plan-and-backlog.md).
 
 ## Run it
@@ -50,13 +50,37 @@ curl -s $API/api/payments/webhook -H "$JSON" -H "X-Signature: t=$T,v1=$SIGNATURE
 
 curl -s $API/api/orders/$ORDER_ID/status -H "$RESTAURANT" -H "$JSON" -d '{"status":"ACCEPTED"}' | jq .status
 curl -s $API/api/orders/$ORDER_ID/status -H "$RESTAURANT" -H "$JSON" -d '{"status":"READY"}' | jq .status
+
+# Within about a second the nearest rider has an offer. Accept it and deliver.
+RIDER="Authorization: Bearer $(echo "$ACTORS" | jq -r '.riders[0].token')"
+RIDER_ID=$(echo "$ACTORS" | jq -r '.riders[0].id')
+sleep 3
+OFFER_ID=$(curl -s $API/api/riders/$RIDER_ID/offers -H "$RIDER" | jq -r '.offers[0].offer_id')
+curl -s -X POST $API/api/riders/$RIDER_ID/offers/$OFFER_ID/accept -H "$RIDER" | jq .status
+curl -s $API/api/orders/$ORDER_ID/status -H "$RIDER" -H "$JSON" -d '{"status":"PICKED_UP"}' | jq .status
+curl -s $API/api/orders/$ORDER_ID/status -H "$RIDER" -H "$JSON" -d '{"status":"DELIVERED"}' | jq .status
 ```
+
+Riders go offline 60 seconds after their last ping, so run it in one go.
 
 Customers can register at `/api/auth/register`. To create an admin:
 
 ```bash
 docker compose exec api python -m app.modules.auth.create_admin admin@example.com
 ```
+
+## How dispatch avoids double assignment
+
+- **One rider per order:** accepting locks the order, its dispatch session, the offer, and the
+  rider in PostgreSQL, then checks everything again before assigning. Every other code path takes
+  the same locks in the same order. A unique index on active assignments backs this up.
+- **Never over capacity:** the rider row is locked while its order count is checked and raised, and
+  a `CHECK` constraint backs this up. Open offers also hold a slot, so a burst spreads across riders.
+- **Late accepts:** the database clock decides. After 30 seconds the rider gets `409 OFFER_EXPIRED`
+  and the order goes to the next nearest rider, even if no background job has noticed yet.
+- **Nobody available:** the search widens from 3 km to 8 km, then starts again every 5 seconds.
+- **Lost jobs:** search state lives in PostgreSQL. If Redis loses a job, it is sent again within
+  about 30 seconds.
 
 ## How background work and locations behave
 

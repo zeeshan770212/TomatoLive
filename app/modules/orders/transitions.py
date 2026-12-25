@@ -4,16 +4,15 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.errors import ConflictError, ForbiddenError
 from app.infrastructure.database import run_in_transaction
 from app.infrastructure.locks import RowLocks
 from app.infrastructure.outbox import enqueue_order_event
-from app.models import Assignment, DispatchSession, Order, OrderEvent
+from app.models import Assignment, Order, OrderEvent
 from app.modules.auth.dependencies import Principal
+from app.modules.dispatch.sessions import close_offer, database_now, open_session
 from app.modules.orders.access import check_access, order_not_found
 from app.modules.orders.schemas import OrderResponse
 from app.modules.orders.state_machine import check_transition
@@ -50,30 +49,24 @@ def _apply(
 
     if requested == "ACCEPTED":
         _require_payment(order)
-        now = _now(session)
+        now = database_now(session)
         order.accepted_at = now
     elif requested == "READY":
         _require_payment(order)
-        now = _now(session)
+        now = database_now(session)
         order.ready_at = now
         # The worker reacts to ORDER_READY; nothing is dispatched inside this request.
-        session.add(
-            DispatchSession(
-                order_id=order.id,
-                search_radius_m=get_settings().dispatch_initial_radius_m,
-                next_attempt_at=now,
-            )
-        )
+        open_session(session, order.id, now)
     elif requested == "PICKED_UP":
         assignment = _own_assignment(locks, principal, order)
-        now = _now(session)
+        now = database_now(session)
         order.picked_up_at = assignment.picked_up_at = now
         assignment.status = "PICKED_UP"
     elif requested == "DELIVERED":
         assignment = _own_assignment(locks, principal, order)
         rider = locks.rider(assignment.rider_id)
         assert rider is not None
-        now = _now(session)
+        now = database_now(session)
         order.delivered_at = assignment.completed_at = now
         assignment.status = "COMPLETED"
         rider.active_order_count -= 1
@@ -107,14 +100,13 @@ def _cancel(
     offer = locks.pending_offer(order.id)
     assignment = locks.active_assignment(order.id)
     rider = locks.rider(assignment.rider_id) if assignment else None
-    now = _now(session)
+    now = database_now(session)
 
     if dispatch:
         dispatch.status = "CANCELLED"
         dispatch.next_attempt_at = None
     if offer:
-        offer.status = "CANCELLED"
-        offer.responded_at = now
+        close_offer(offer, "CANCELLED", now, None)
     if assignment and rider:
         assignment.status = "CANCELLED"
         assignment.cancelled_at = now
@@ -146,9 +138,3 @@ def _own_assignment(locks: RowLocks, principal: Principal, order: Order) -> Assi
     elif assignment is None or assignment.rider_id != principal.rider_id:
         raise ForbiddenError("You are not the rider assigned to this order")
     return assignment
-
-
-def _now(session: Session) -> datetime:
-    """Database time, read once every lock is held."""
-    now: datetime = session.scalars(select(func.clock_timestamp())).one()
-    return now

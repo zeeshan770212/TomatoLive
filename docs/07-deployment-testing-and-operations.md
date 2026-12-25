@@ -1228,13 +1228,8 @@ Use Prometheus-compatible counters, gauges, and histograms. Initial metrics incl
 | `http_request_duration_seconds` | Histogram | API latency |
 | `orders_created_total` | Counter | Order volume |
 | `order_transition_total` | Counter | Lifecycle transitions |
-| `dispatch_jobs_processed_total` | Counter | Worker throughput |
 | `dispatch_assignment_latency_seconds` | Histogram | READY-to-assignment latency |
-| `dispatch_offer_created_total` | Counter | Offer volume |
-| `dispatch_offer_expired_total` | Counter | Offer timeout frequency |
-| `dispatch_no_candidate_total` | Counter | Rider supply gaps |
 | `dispatch_assignment_conflict_total` | Counter | Concurrency conflict outcomes |
-| `dispatch_queue_wait_seconds` | Histogram | Background queue delay |
 | `rider_location_updates_total` | Counter | Accepted location writes |
 | `rider_location_rejections_total` | Counter | Invalid/stale/unauthorized/throttled pings |
 | `riders_online_current` | Gauge | Freshly indexed rider count |
@@ -1251,7 +1246,7 @@ Use Prometheus-compatible counters, gauges, and histograms. Initial metrics incl
 | `celery_queue_depth` | Gauge | Messages waiting in each queue |
 | `celery_tasks_failed_total` | Counter | Worker task failures |
 
-Backlog and online-rider gauges are measured by the API when `/metrics` is scraped, because worker processes expose no metrics endpoint. They read `NaN` when PostgreSQL or Redis cannot be reached.
+Backlog and online-rider gauges are measured by the API when `/metrics` is scraped, because worker processes expose no metrics endpoint. They read `NaN` when PostgreSQL or Redis cannot be reached. Worker outcomes are logged instead: `dispatch.offer_created`, `dispatch.offer_expired`, `dispatch.no_candidate`, `dispatch.job_finished`, and `dispatch.invariant_violated`.
 
 Use only bounded labels such as route template, HTTP status class, event type, and fixed reason codes. Do not use IDs or arbitrary exception messages as metric labels.
 

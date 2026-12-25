@@ -1,5 +1,6 @@
 """Celery entry points. Each one calls a service and may safely run more than once."""
 
+import logging
 import time
 import uuid
 
@@ -9,13 +10,15 @@ from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
 from app.infrastructure.redis import WORKER_HEARTBEAT, get_redis
-from app.modules.dispatch.service import start_dispatch
+from app.modules.dispatch.engine import dispatch
+from app.modules.dispatch.recovery import expire_offers, find_violations, resume_searches
 from app.modules.locations.store import remove_offline
 from app.workers.celery_app import celery_app
 from app.workers.publisher import publish_pending
 
 HEARTBEAT_TTL_SECONDS = 45
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 # For work that arrives as a message. Only infrastructure failures are retried; a business
@@ -47,4 +50,16 @@ def sweep_locations() -> None:
 
 @celery_app.task(name="dispatch.order", **RETRY)
 def dispatch_order(order_id: str, event_id: str) -> None:
-    start_dispatch(uuid.UUID(order_id))
+    outcome = dispatch(uuid.UUID(order_id))
+    logger.info("dispatch.job_finished", extra={"order_id": order_id, "outcome": outcome})
+
+
+@celery_app.task(name="dispatch.recover")
+def recover_dispatch() -> None:
+    if expire_offers() + resume_searches():
+        publish_pending()  # do not make these orders wait for the next poll as well
+
+
+@celery_app.task(name="dispatch.check_invariants")
+def check_invariants() -> None:
+    find_violations()

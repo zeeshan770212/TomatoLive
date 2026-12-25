@@ -133,7 +133,7 @@ def _record(owner: str, sent: list[uuid.UUID], failed: dict[uuid.UUID, str]) -> 
 def deliver(event: OutboxEvent) -> None:
     """Send one event to whoever consumes it."""
     order_id = event.payload["order_id"]
-    if event.event_type == "ORDER_READY":
+    if event.event_type in ("ORDER_READY", "DISPATCH_RETRY"):
         celery_app.send_task(
             "dispatch.order",
             kwargs={"order_id": order_id, "event_id": str(event.id)},
@@ -145,12 +145,13 @@ def deliver(event: OutboxEvent) -> None:
 
     status = event.event_type.removeprefix("ORDER_")
     if status in ORDER_STATUSES:
-        message = {
-            "event": "status",
-            "data": {
-                "order_id": order_id,
-                "status": status,
-                "occurred_at": event.created_at.isoformat(),
-            },
-        }
-        get_redis().publish(order_channel(order_id), json.dumps(message))
+        _notify(event, "status", status=status)
+    if event.event_type == "RIDER_ASSIGNED":
+        _notify(event, "assignment", rider_id=event.payload["rider_id"])
+
+
+def _notify(event: OutboxEvent, name: str, **data: str) -> None:
+    """Tell the order's live trackers. Nobody may be listening, and that is fine."""
+    order_id = event.payload["order_id"]
+    content = {"order_id": order_id, "occurred_at": event.created_at.isoformat(), **data}
+    get_redis().publish(order_channel(order_id), json.dumps({"event": name, "data": content}))

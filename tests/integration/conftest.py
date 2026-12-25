@@ -158,7 +158,7 @@ class Shop:
         return order
 
     def assign(self, order_id: str) -> None:
-        """Stand-in for dispatch, which is Phase D: what an accepted offer leaves behind."""
+        """What an accepted offer leaves behind, for tests that are not about dispatch."""
         rider_id = uuid.UUID(self.rider["id"])
         with transaction() as session:
             session.add(Assignment(order_id=uuid.UUID(order_id), rider_id=rider_id))
