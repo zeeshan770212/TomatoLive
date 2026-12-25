@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { NavLink, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import { api, type Me, type Order, type Overview, type Status, usePoll, words } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { Bar, clock, LABEL, Pill, Problem, rupees, shortId, since, useNow } from "../ui";
+import { clock, LABEL, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Approvals, Audit, Customers, Team } from "./StaffTools";
 
@@ -16,20 +16,27 @@ const FLOW: Status[] = ["PLACED", "ACCEPTED", "READY", "PICKED_UP"];
 
 export function Ops() {
   const me = usePoll<Me>("ADMIN", "/auth/me").data;
+  useTitle("Operations");
   const level = me?.staff_role;
   const boss = level === "SUPER_ADMIN";
   const acts = boss || level === "OPERATIONS";
   return (
-    <div className="page">
-      <Bar role="ADMIN">
-        <NavLink to="/ops" end>
-          Live
-        </NavLink>
-        <NavLink to="/ops/approvals">Approvals</NavLink>
-        <NavLink to="/ops/customers">Customers</NavLink>
-        {boss && <NavLink to="/ops/team">Team</NavLink>}
-        {boss && <NavLink to="/ops/audit">Audit</NavLink>}
-      </Bar>
+    <Shell
+      home="/ops"
+      note="Operations"
+      links={[
+        { to: "/ops", label: "Live map", icon: "map" },
+        { to: "/ops/approvals", label: "Approvals", icon: "shield" },
+        { to: "/ops/customers", label: "Customers", icon: "people" },
+        ...(boss
+          ? ([
+              { to: "/ops/team", label: "Team", icon: "bag" },
+              { to: "/ops/audit", label: "Audit log", icon: "list" },
+            ] as const)
+          : []),
+        { to: "/ops/account", label: "Account", icon: "user" },
+      ]}
+    >
       <Routes>
         <Route index element={<City />} />
         <Route path="approvals" element={<Approvals acts={acts} />} />
@@ -38,7 +45,7 @@ export function Ops() {
         <Route path="audit" element={boss && <Audit />} />
         <Route path="account" element={<Account role="ADMIN" />} />
       </Routes>
-    </div>
+    </Shell>
   );
 }
 

@@ -1,43 +1,123 @@
 import qrcode from "qrcode-generator";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
-import { api, type Demo, ended, PORTAL, type Role, signIn, useSession } from "../api";
-import { Form, Logo, Problem } from "../ui";
+import { type ReactNode, useMemo, useState } from "react";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
+import { api, ended, PORTAL, type Role, signIn, useSession } from "../api";
+import { Table } from "../art";
+import { Form, Icon, type IconName, Logo, useTitle } from "../ui";
+
+const SELL: Record<Exclude<Role, "CUSTOMER">, { title: string; points: [IconName, string][] }> = {
+  RESTAURANT: {
+    title: "More orders for your kitchen",
+    points: [
+      ["menu", "Your menu, photos, prices and hours, changed by you at any time"],
+      ["receipt", "Paid orders arrive as tickets, ready to cook"],
+      ["bike", "The nearest rider collects each order when the food is ready"],
+    ],
+  },
+  RIDER: {
+    title: "Ride when it suits you",
+    points: [
+      ["pin", "Orders near you, one tap to accept"],
+      ["map", "The route to the restaurant and to the door"],
+      ["check", "Go online and offline whenever you like"],
+    ],
+  },
+  ADMIN: {
+    title: "The whole city on one screen",
+    points: [
+      ["map", "Every rider and order, live"],
+      ["shield", "Approvals for restaurants and riders"],
+      ["people", "Customer accounts and the team"],
+    ],
+  },
+};
 
 /** Shows the app to someone signed in for this role, and that role's own door to everyone else. */
-export function Guard({ role, children }: { role: Role; children: ReactNode }) {
+export function Guard({ role, children }: { role: Exclude<Role, "CUSTOMER">; children: ReactNode }) {
   const state = useSession(role);
   if (state === "in") return children;
-  if (state === "loading") return <div className="signin" aria-busy="true" />;
-  if (state === "offline")
-    return (
-      <div className="signin">
-        <Logo />
-        <main>
-          <h1>Can't reach Tomato Live</h1>
-          <p>Check your connection. This page carries on by itself once you are back online.</p>
-          <button className="secondary" onClick={() => location.reload()}>
-            Try again
-          </button>
-        </main>
-      </div>
-    );
+  if (state === "loading") return <div className="door" aria-busy="true" />;
+  const sell = SELL[role];
   return (
-    <div className="signin">
-      <Logo />
+    <div className="door">
+      <aside>
+        <Logo />
+        <h2>{sell.title}</h2>
+        <ul>
+          {sell.points.map(([icon, text]) => (
+            <li key={text}>
+              <Icon name={icon} /> {text}
+            </li>
+          ))}
+        </ul>
+        <Table />
+      </aside>
       <main>
-        {ended.has(role) && (
-          <p className="notice">
-            {role === "RIDER"
-              ? "You were signed out. That happens when you sign in on another phone."
-              : "Your session has ended. Sign in again."}
-          </p>
+        {state === "offline" ? (
+          <Offline />
+        ) : (
+          <>
+            {ended.has(role) && (
+              <p className="notice">
+                {role === "RIDER"
+                  ? "You were signed out. That happens when you sign in on another phone."
+                  : "Your session has ended. Sign in again."}
+              </p>
+            )}
+            {role === "ADMIN" ? <StaffDoor /> : <PartnerDoor role={role} />}
+            <Link to="/">Order food instead</Link>
+          </>
         )}
-        {role === "CUSTOMER" ? <CustomerDoor /> : role === "ADMIN" ? <StaffDoor /> : <PartnerDoor role={role} />}
-        <DemoDoor role={role} />
-        <Link to="/">Back to start</Link>
       </main>
     </div>
+  );
+}
+
+function Offline() {
+  return (
+    <>
+      <h1>Can't reach Tomato Live</h1>
+      <p>Check your connection. This page carries on by itself once you are back online.</p>
+      <button className="secondary" onClick={() => location.reload()}>
+        Try again
+      </button>
+    </>
+  );
+}
+
+/** Pages of the customer site that belong to an account. */
+export function Members({ children }: { children: ReactNode }) {
+  const state = useSession("CUSTOMER");
+  const { pathname } = useLocation();
+  if (state === "in") return children;
+  if (state === "loading") return <main className="band results" aria-busy="true" />;
+  if (state === "offline")
+    return (
+      <main className="band signin">
+        <Offline />
+      </main>
+    );
+  return <Navigate to={`/login?next=${encodeURIComponent(pathname)}`} replace />;
+}
+
+export function Login() {
+  const state = useSession("CUSTOMER");
+  const [params] = useSearchParams();
+  useTitle("Sign in");
+  const next = params.get("next") ?? "/";
+  // Only ever a page of this site, whatever the link said.
+  if (state === "in") return <Navigate to={/^\/(?![/\\])/.test(next) ? next : "/"} replace />;
+  return (
+    <main className="band signin">
+      {state === "offline" ? (
+        <Offline />
+      ) : (
+        <>
+          {ended.has("CUSTOMER") && <p className="notice">Your session has ended. Sign in again.</p>}
+          <CustomerDoor />
+        </>
+      )}
+    </main>
   );
 }
 
@@ -104,8 +184,8 @@ function CustomerDoor() {
     );
   return (
     <>
-      <h1>Hungry? Come in.</h1>
-      <p>Enter your email and we'll send you a code. No password to remember, and it works for new accounts too.</p>
+      <h1>Sign in or create an account</h1>
+      <p>Enter your email and we'll send you a code. There's no password to remember.</p>
       <Form
         submit="Email me a code"
         run={async (v) => {
@@ -333,43 +413,5 @@ function ResetPassword({ door, onDone }: { door: string; onDone: () => void }) {
         Back to sign in
       </button>
     </>
-  );
-}
-
-function DemoDoor({ role }: { role: Role }) {
-  const [demo, setDemo] = useState<Demo | null>(null);
-  const [kitchen, setKitchen] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api<Demo>(null, "/demo").then(setDemo, () => setDemo(null));
-  }, []);
-  if (!demo) return null;
-  return (
-    <div className="demo-door">
-      {role === "RESTAURANT" && (
-        <label>
-          Demo kitchen
-          <select value={kitchen} onChange={(e) => setKitchen(e.target.value)}>
-            {demo.restaurants.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <button
-        className="secondary"
-        onClick={() =>
-          signIn("/demo/session", {
-            role,
-            ...(role === "RESTAURANT" ? { restaurant_id: kitchen || demo.restaurants[0]?.id } : {}),
-          }).catch((e: Error) => setError(e.message))
-        }
-      >
-        Look around with a demo account
-      </button>
-      <Problem>{error}</Problem>
-    </div>
   );
 }

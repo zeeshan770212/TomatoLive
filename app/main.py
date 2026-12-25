@@ -9,9 +9,9 @@ from app.api.web import mount_web
 from app.config import get_settings
 from app.errors import register_error_handlers
 from app.modules.auth.router import router as auth_router
+from app.modules.catalog.photos import router as photos_router
 from app.modules.catalog.router import router as catalog_router
 from app.modules.customers.router import router as customers_router
-from app.modules.demo.router import router as demo_router
 from app.modules.dispatch.router import router as dispatch_router
 from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
@@ -55,6 +55,7 @@ def create_app() -> FastAPI:
         onboarding_router,
         staff_router,
         catalog_router,
+        photos_router,
         orders_router,
         payments_router,
         locations_router,
@@ -71,8 +72,6 @@ def create_app() -> FastAPI:
     if settings.enable_eval_endpoints:
         app.include_router(evaluation_router)
 
-    if settings.enable_demo:
-        app.include_router(demo_router)
     if settings.metrics_enabled:
         app.include_router(metrics.router)
 

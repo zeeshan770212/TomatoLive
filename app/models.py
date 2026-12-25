@@ -5,7 +5,7 @@ differ. Statuses are strings with CHECK constraints rather than enum types.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     SmallInteger,
@@ -27,13 +28,14 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 ROLES = ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN")
 STAFF_ROLES = ("SUPPORT", "OPERATIONS", "SUPER_ADMIN")
 APPROVAL_STATUSES = ("PENDING", "APPROVED", "REJECTED", "SUSPENDED")
 VEHICLE_TYPES = ("BICYCLE", "SCOOTER", "MOTORCYCLE", "ELECTRIC")
+FOOD_TYPES = ("VEG", "EGG", "NON_VEG")
 CODE_PURPOSES = ("SIGN_IN", "REGISTER", "RESET_PASSWORD")
 ORDER_STATUSES = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
 PAYMENT_STATUSES = ("PENDING", "SUCCEEDED", "FAILED", "REFUNDED")
@@ -135,12 +137,23 @@ class Reviewed:
     licence_number: Mapped[str | None] = mapped_column(String(40))
 
 
+class Photo(Base):
+    """In the database, so one backup holds everything and no file store is needed yet."""
+
+    __tablename__ = "photos"
+
+    id: Mapped[Id]
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[Now]
+
+
 class Restaurant(Reviewed, Base):
     __tablename__ = "restaurants"
     __table_args__ = (
         _coordinates("latitude", "longitude"),
         _one_of("approval_status", APPROVAL_STATUSES),
         CheckConstraint("NOT is_active OR approval_status = 'APPROVED'", name="approved_to_trade"),
+        CheckConstraint("(opens_at IS NULL) = (closes_at IS NULL)", name="hours_complete"),
         Index("ix_restaurants_approval", "approval_status", "submitted_at"),
     )
 
@@ -151,6 +164,12 @@ class Restaurant(Reviewed, Base):
     latitude: Mapped[float]
     longitude: Mapped[float]
     tax_number: Mapped[str | None] = mapped_column(String(20))
+    description: Mapped[str | None] = mapped_column(Text)
+    cuisines: Mapped[list[str]] = mapped_column(ARRAY(String(40)), server_default=text("'{}'"))
+    photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photos.id"))
+    opens_at: Mapped[time | None]
+    closes_at: Mapped[time | None]
+    is_accepting_orders: Mapped[bool] = mapped_column(server_default=text("true"))
     is_active: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[Now]
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
@@ -188,6 +207,9 @@ class MenuItem(Base):
     __tablename__ = "menu_items"
     __table_args__ = (
         CheckConstraint("price_minor >= 0", name="price_not_negative"),
+        CheckConstraint(
+            f"food_type IS NULL OR {_in('food_type', FOOD_TYPES)}", name="food_type_valid"
+        ),
         Index("ix_menu_items_restaurant_available", "restaurant_id", "is_available"),
     )
 
@@ -195,6 +217,9 @@ class MenuItem(Base):
     restaurant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("restaurants.id"))
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(60))
+    food_type: Mapped[str | None] = mapped_column(String(10))
+    photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photos.id"))
     price_minor: Mapped[Money]
     currency: Mapped[Currency]
     is_available: Mapped[bool] = mapped_column(server_default=text("true"))

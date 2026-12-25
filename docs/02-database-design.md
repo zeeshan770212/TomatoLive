@@ -190,6 +190,11 @@ Stores restaurant-specific data, including the pickup location used by dispatch.
 | `latitude` | DOUBLE PRECISION | No | Pickup latitude |
 | `longitude` | DOUBLE PRECISION | No | Pickup longitude |
 | `is_active` | BOOLEAN | No | Whether restaurant can receive orders |
+| `is_accepting_orders` | BOOLEAN | No | False while the restaurant has paused orders; default `TRUE` |
+| `opens_at`, `closes_at` | TIME | Yes | City time; both null means always open, closing before opening means past midnight |
+| `description` | TEXT | Yes | Shown on its page |
+| `cuisines` | VARCHAR[] | No | Up to five, from a fixed list; default empty |
+| `photo_id` | UUID | Yes | Its photo, in `photos` |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | No | Last update timestamp |
 
@@ -241,6 +246,9 @@ Stores the current catalogue and prices offered by a restaurant.
 | `restaurant_id` | UUID | No | Owning restaurant |
 | `name` | VARCHAR(200) | No | Item name |
 | `description` | TEXT | Yes | Optional description |
+| `category` | VARCHAR(60) | Yes | Menu section |
+| `food_type` | VARCHAR | Yes | `VEG`, `EGG`, or `NON_VEG`; null when the restaurant has not said |
+| `photo_id` | UUID | Yes | Its photo, in `photos` |
 | `price_minor` | BIGINT | No | Current unit price in minor currency units |
 | `currency` | CHAR(3) | No | ISO 4217 currency code, initially `INR` |
 | `is_available` | BOOLEAN | No | Whether item can currently be ordered |
@@ -255,6 +263,11 @@ Stores the current catalogue and prices offered by a restaurant.
 - Index `(restaurant_id, is_available)` for restaurant menu lookups.
 
 Menu item deletion should normally be implemented as `is_available = FALSE`, not physical deletion, so historical order references remain understandable.
+
+**`photos`** holds one cleaned WebP picture per row (`id`, `content`, `created_at`), at most 1280
+pixels on its longest side. A new photo gets a new ID, so browsers can cache each one for good. The
+table keeps the app to one data store; with many restaurants, move the content to object storage
+and keep the IDs.
 
 ### 6.5 `orders`
 
@@ -1018,6 +1031,7 @@ Use ordered, reversible Alembic migrations. A practical initial breakdown is:
 | `0008_operations_support` | `delay_assessments` |
 | `0009_constraint_and_index_review` | Additional indexes/checks after integration tests and query review |
 | `0010_accounts_and_approvals` | Sessions, one-time codes, saved addresses, audit log, staff levels, and approval of restaurants and riders (Document 11) |
+| `0011_storefront` | `photos`; cuisines, hours, description, and pausing for restaurants; sections and food types for dishes |
 
 Migrations should include both upgrade and downgrade paths where downgrade is safe. Destructive downgrades must be clearly documented.
 

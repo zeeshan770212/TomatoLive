@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Route, Routes } from "react-router";
-import { api, CITY, type Dashboard, type Me, type Order, type Point, usePoll } from "../api";
+import { Route, Routes } from "react-router";
+import { api, type Dashboard, type Me, type Order, type Point, usePoll } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { Action, Bar, km, Problem, rupees, shortId } from "../ui";
+import { Action, dayAndTime, km, metres, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
-const PING_MS = 2000;
-const SPEED_KMPH = 20;
+const PING_MS = 5000;
+const ONLINE = "tomato-live:rider-online";
 
-const metres = (a: Point, b: Point) => {
-  const x = (b.lng - a.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot(x, (b.lat - a.lat) * 111320);
-};
-const towards = (a: Point, b: Point, step: number): Point => {
-  const left = metres(a, b);
-  if (left <= step) return { lat: b.lat, lng: b.lng };
-  return { lat: a.lat + ((b.lat - a.lat) * step) / left, lng: a.lng + ((b.lng - a.lng) * step) / left };
-};
 /** Collect everything first, then deliver the nearest. */
 function nextStop(orders: Order[], from: Point | null): { order: Order; to: Point } | null {
   const pickups = orders.filter((o) => o.status === "READY");
@@ -31,12 +22,18 @@ function nextStop(orders: Order[], from: Point | null): { order: Order; to: Poin
 
 export function RiderApp() {
   const { data: me, error, reload } = usePoll<Me>("RIDER", "/auth/me", 10_000);
+  useTitle("Rider");
   const riding = me?.approval_status === "APPROVED" || me?.approval_status === "SUSPENDED";
   return (
-    <div className="page rider-page">
-      <Bar role="RIDER">
-        <Link to="/rider">{riding ? "Ride" : "Application"}</Link>
-      </Bar>
+    <Shell
+      home="/rider"
+      note="Rider"
+      links={[
+        { to: "/rider", label: riding ? "Ride" : "Application", icon: riding ? "bike" : "shield" },
+        ...(riding ? ([{ to: "/rider/history", label: "Deliveries", icon: "history" }] as const) : []),
+        { to: "/rider/account", label: "Account", icon: "user" },
+      ]}
+    >
       {!me && <Problem>{error}</Problem>}
       {me?.approval_status === "SUSPENDED" && (
         <p className="notice">You're suspended, so you won't get new orders. {me.review_note}</p>
@@ -46,31 +43,64 @@ export function RiderApp() {
           index
           element={me && (riding && me.rider_id ? <Ride id={me.rider_id} /> : <Apply me={me} onSent={reload} />)}
         />
+        <Route path="history" element={<Deliveries />} />
         <Route path="account" element={<Account role="RIDER" />} />
       </Routes>
-    </div>
+    </Shell>
+  );
+}
+
+function Deliveries() {
+  const { data, error } = usePoll<{ orders: Order[] }>("RIDER", "/orders?active=false&limit=100");
+  return (
+    <main className="desk">
+      <h1>Your deliveries</h1>
+      <Problem>{error}</Problem>
+      {data?.orders.length === 0 && <p>Finished deliveries are kept here.</p>}
+      {!!data?.orders.length && (
+        <div className="scroll panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Time</th>
+                <th>Restaurant</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.orders.map((o) => (
+                <tr key={o.id}>
+                  <td>#{shortId(o.id)}</td>
+                  <td>{dayAndTime(o.delivered_at ?? o.created_at)}</td>
+                  <td>{o.restaurant.name}</td>
+                  <td>
+                    <Pill status={o.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </main>
   );
 }
 
 function Ride({ id }: { id: string }) {
   const { data, error, reload } = usePoll<Dashboard>("RIDER", `/riders/${id}/dashboard`, 1500);
-  const [on, setOn] = useState(false);
-  const [simulate, setSimulate] = useState(true);
-  const [fast, setFast] = useState(true);
-  const [auto, setAuto] = useState(false);
+  // Survives a reload, so a rider with an order does not silently disappear from the map.
+  const [on, setOn] = useState(() => localStorage.getItem(ONLINE) === id);
   const [here, setHere] = useState<Point | null>(null);
   const [gpsError, setGpsError] = useState("");
   const [skew, setSkew] = useState(0); // server clock minus this device's
   const position = useRef<Point | null>(null);
   const orders = data?.orders ?? [];
   const stop = nextStop(orders, here);
-  const target = useRef<Point | null>(null);
-  target.current = stop?.to ?? null;
 
   useEffect(() => {
     if (data) setSkew(Date.parse(data.server_time) - Date.now());
     if (data?.position && !position.current) {
-      position.current = data.position;
       setHere(data.position);
     }
   }, [data]);
@@ -91,43 +121,35 @@ function Ride({ id }: { id: string }) {
 
   useEffect(() => {
     if (!on) return;
-    if (!simulate) {
-      let last = 0;
-      const watch = navigator.geolocation.watchPosition(
-        (p) => {
-          position.current = { lat: p.coords.latitude, lng: p.coords.longitude };
-          if (Date.now() - last > PING_MS) {
-            last = Date.now();
-            void send(position.current);
-          }
-        },
-        () => setGpsError("Your location isn't available. Allow it in the browser, or simulate the ride."),
-        { enableHighAccuracy: true },
-      );
-      // A phone standing still reports nothing, but the rider must stay online.
-      const keep = setInterval(() => {
-        if (position.current && Date.now() - last > 5000) void send(position.current);
-      }, 5000);
-      return () => {
-        navigator.geolocation.clearWatch(watch);
-        clearInterval(keep);
-      };
-    }
-    const metresPerPing = ((SPEED_KMPH * (fast ? 8 : 1)) / 3.6) * (PING_MS / 1000);
-    const tick = () => {
-      const from = position.current ?? {
-        lat: CITY.lat + (Math.random() - 0.5) * 0.012,
-        lng: CITY.lng + (Math.random() - 0.5) * 0.012,
-      };
-      void send(target.current ? towards(from, target.current, metresPerPing) : from);
+    let last = 0;
+    const watch = navigator.geolocation.watchPosition(
+      (p) => {
+        position.current = { lat: p.coords.latitude, lng: p.coords.longitude };
+        if (Date.now() - last > PING_MS - 500) {
+          last = Date.now();
+          void send(position.current);
+        }
+      },
+      () => setGpsError("We can't see where you are. Allow location for this site, or you won't get orders."),
+      { enableHighAccuracy: true },
+    );
+    // A phone standing still reports nothing, but the rider must stay online.
+    const keep = setInterval(() => {
+      if (position.current && Date.now() - last > PING_MS - 500) {
+        last = Date.now();
+        void send(position.current);
+      }
+    }, PING_MS);
+    return () => {
+      navigator.geolocation.clearWatch(watch);
+      clearInterval(keep);
     };
-    tick();
-    const timer = setInterval(tick, PING_MS);
-    return () => clearInterval(timer);
-  }, [on, simulate, fast, send]);
+  }, [on, send]);
 
   const go = async (accepting: boolean) => {
     await api("RIDER", `/riders/${id}`, { method: "PATCH", body: { accepting_orders: accepting } });
+    if (accepting) localStorage.setItem(ONLINE, id);
+    else localStorage.removeItem(ONLINE);
     setOn(accepting);
     await reload();
   };
@@ -150,18 +172,7 @@ function Ride({ id }: { id: string }) {
     [reload],
   );
 
-  const arrived = !!(here && stop && metres(here, stop.to) < 40);
   const offer = data?.offers[0];
-  const working = useRef(false);
-  useEffect(() => {
-    if (!auto || !on || working.current) return;
-    const next = offer ? () => accept(offer.offer_id) : arrived && stop ? () => advance(stop.order) : null;
-    if (!next) return;
-    working.current = true;
-    void next()
-      .catch(() => undefined) // refused, or offline: the next refresh tries again
-      .finally(() => (working.current = false));
-  }, [data, auto, on, offer, arrived, stop, accept, advance]);
 
   const pins: Pin[] = [];
   if (here) pins.push({ id: "me", kind: "rider", label: "You", ...here });
@@ -182,11 +193,11 @@ function Ride({ id }: { id: string }) {
 
   return (
     <main className="ride">
-      <LiveMap dark label="Your route" pins={pins} line={line} />
+      <LiveMap label="Your route" pins={pins} line={line} />
       <section className="sheet">
         <div className="shift">
           <div>
-            <h1>{!on ? "You're off shift" : orders.length ? `Carrying ${orders.length} of ${data?.capacity}` : offer ? "New order" : "Looking for orders"}</h1>
+            <h1>{!on ? "You're offline" : orders.length ? `Carrying ${orders.length} of ${data?.capacity}` : offer ? "New order" : "Looking for orders"}</h1>
             <p>{data?.delivered_today ?? 0} delivered in the last 24 hours</p>
           </div>
           <Action className={on ? "secondary" : "primary"} run={() => go(!on)}>
@@ -226,6 +237,11 @@ function Ride({ id }: { id: string }) {
                 {!pickup && o.customer_note && <p className="note">{o.customer_note}</p>}
               </div>
               {here && to && <b className="left">{metres(here, to) < 40 ? "Here" : km(metres(here, to))}</b>}
+              {to && (
+                <a className="secondary" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}&travelmode=two-wheeler`}>
+                  Directions
+                </a>
+              )}
               <Action
                 run={async () => {
                   // "Delivered" appears where "Picked up" was, so a double tap must not finish the order.
@@ -238,21 +254,6 @@ function Ride({ id }: { id: string }) {
           );
         })}
 
-        <details>
-          <summary>Ride settings</summary>
-          <label className="switch">
-            <input type="checkbox" checked={simulate} onChange={(e) => setSimulate(e.target.checked)} />
-            Simulate my movement (turn off to use GPS)
-          </label>
-          <label className="switch">
-            <input type="checkbox" checked={fast} disabled={!simulate} onChange={(e) => setFast(e.target.checked)} />
-            Ride 8 times faster
-          </label>
-          <label className="switch">
-            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-            Accept and deliver automatically
-          </label>
-        </details>
       </section>
     </main>
   );

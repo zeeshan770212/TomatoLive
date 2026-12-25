@@ -1,7 +1,8 @@
 # 10. Product Plan: From Assignment to Real Product
 
 **Status:** Phase 1 is built ([Document 11](11-accounts-and-roles.md)), except for a public test site.
-The other phases are proposed. Section 2 describes the product before Phase 1.
+From Phase 2, nearby restaurants, search, filters, photos, opening hours, and pausing orders are
+built; menu add-ons, fees, tax, and coupons are not. The other phases are proposed. Section 2 describes the product before Phase 1.
 
 ## 1. Goal
 
@@ -141,7 +142,7 @@ the end of phase 1, so hosting problems show up early.
 | Phone apps | Installable web apps first | One codebase. Limit: a web page cannot reliably send rider location with the screen off, so the rider app is the first to need a native version |
 | Payments | Razorpay in test mode | Covers UPI and cards; to be confirmed against its current terms in phase 3 |
 | Sign-in codes | Email first, SMS later | SMS costs money per message, and India requires sender registration |
-| City | Hyderabad, with zones | Matches the demo data; more cities later only need more zones |
+| City | Hyderabad, with zones | One city to start; more cities later only need more zones |
 | Search | PostgreSQL | Enough for one city, and nothing extra to run |
 | Hosting | One provider with managed PostgreSQL and Redis | Backups and failover handled for us; provider and cost compared before phase 1 ends |
 

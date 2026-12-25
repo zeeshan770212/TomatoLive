@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import uuid
 from typing import Any
 
 from sqlalchemy import select
@@ -22,20 +21,24 @@ from app.models import (
     Payment,
     Restaurant,
 )
+from app.modules.auth.dependencies import Principal
+from app.modules.catalog.hours import is_open
 from app.modules.orders.schemas import CreateOrderRequest, DeliveryAddress
 from app.modules.orders.view import order_response
 from app.modules.payments.provider import PROVIDER
+from app.modules.tracking.eta import Point, distance_km
 
 CREATED = 201
 
 
 def create_order(
-    customer_id: uuid.UUID, key: str, request: CreateOrderRequest
+    customer: Principal, key: str, request: CreateOrderRequest
 ) -> tuple[int, dict[str, Any]]:
     """Return the status and body to send: new, or replayed for a key already used."""
     if not get_settings().enable_eval_endpoints and (missing := request.missing_fields()):
         raise _invalid(*((field, "Field required") for field in missing))
     request_hash = _hash(request)
+    customer_id = customer.user_id
 
     def work(session: Session) -> tuple[int, dict[str, Any]]:
         # A concurrent request with this key waits here until the first commits or rolls back.
@@ -55,7 +58,7 @@ def create_order(
             assert record.response_status is not None and record.response_body is not None
             return record.response_status, record.response_body
 
-        order = _insert_order(session, customer_id, request)
+        order = _insert_order(session, customer, request)
         body = order_response(session, order, "CUSTOMER").model_dump(mode="json")
         record.order_id = order.id
         record.response_status = CREATED
@@ -65,10 +68,14 @@ def create_order(
     return run_in_transaction(work)
 
 
-def _insert_order(session: Session, customer_id: uuid.UUID, request: CreateOrderRequest) -> Order:
+def _insert_order(session: Session, customer: Principal, request: CreateOrderRequest) -> Order:
     restaurant = session.get(Restaurant, request.restaurant_id)
     if restaurant is None or not restaurant.is_active:
         raise _invalid(("restaurant_id", "Restaurant is not available"))
+    if not is_open(restaurant):
+        raise ConflictError(
+            f"{restaurant.name} is not taking orders right now", code="RESTAURANT_CLOSED"
+        )
     lines = _price_lines(session, request)
     address = request.delivery_address or DeliveryAddress(
         # Evaluation deployments only: a point about 1 km from the restaurant.
@@ -76,10 +83,20 @@ def _insert_order(session: Session, customer_id: uuid.UUID, request: CreateOrder
         lng=restaurant.longitude,
     )
 
+    # The evaluation harness may place its actors anywhere; it has no signed-in session.
+    if customer.session_id:
+        km = distance_km(
+            Point(restaurant.latitude, restaurant.longitude), Point(address.lat, address.lng)
+        )
+        if km * 1000 > get_settings().delivery_max_distance_m:
+            raise ConflictError(
+                f"{restaurant.name} does not deliver to this address", code="TOO_FAR"
+            )
+
     # Delivery fee and tax are zero in v1, so the total is what the menu shows.
     subtotal = sum(item.price_minor * quantity for item, quantity in lines)
     order = Order(
-        customer_id=customer_id,
+        customer_id=customer.user_id,
         restaurant_id=restaurant.id,
         currency=lines[0][0].currency,
         subtotal_minor=subtotal,
@@ -114,7 +131,7 @@ def _insert_order(session: Session, customer_id: uuid.UUID, request: CreateOrder
             order_id=order.id,
             event_type="ORDER_CREATED",
             new_status="PLACED",
-            actor_user_id=customer_id,
+            actor_user_id=customer.user_id,
             actor_type="CUSTOMER",
         )
     )

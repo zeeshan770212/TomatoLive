@@ -1,0 +1,261 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { api, type Order, type Status, usePoll, useTracking } from "../api";
+import { Photo } from "../art";
+import { LiveMap, type Pin } from "../LiveMap";
+import { useStore } from "../store";
+import { Action, at, clock, dayAndTime, Icon, Pill, Problem, rupees, shortId, useTitle } from "../ui";
+
+export const HEADLINE: Record<Status, string> = {
+  PLACED: "Waiting for the restaurant",
+  ACCEPTED: "Your food is being cooked",
+  READY: "Food is ready, finding a rider",
+  PICKED_UP: "On the way to you",
+  DELIVERED: "Delivered. Enjoy!",
+  CANCELLED: "This order was cancelled",
+};
+
+function useReorder() {
+  const { cart, setCart } = useStore();
+  const go = useNavigate();
+  return (order: Order) => {
+    const items: Record<string, number> = {};
+    for (const i of order.items) if (i.menu_item_id) items[i.menu_item_id] = i.quantity;
+    if (cart && !confirm("This replaces what's in your basket. Continue?")) return;
+    setCart(Object.keys(items).length ? { restaurant: { id: order.restaurant_id, name: order.restaurant.name }, items } : null);
+    go(`/restaurants/${order.restaurant_id}`);
+  };
+}
+
+export function Orders() {
+  const { data, error } = usePoll<{ orders: Order[] }>("CUSTOMER", "/orders?limit=100", 8000);
+  const again = useReorder();
+  useTitle("Your orders");
+  const over = (o: Order) => o.status === "DELIVERED" || o.status === "CANCELLED";
+  const list = [...(data?.orders ?? [])].sort((a, b) => Number(over(a)) - Number(over(b)));
+  return (
+    <main className="band history">
+      <h1>Your orders</h1>
+      <Problem>{error}</Problem>
+      {data && !list.length && (
+        <div className="nobody">
+          <h3>No orders yet</h3>
+          <p>Your orders and receipts will be kept here.</p>
+          <Link className="primary" to="/restaurants">
+            Find something to eat
+          </Link>
+        </div>
+      )}
+      <ul>
+        {list.map((o) => (
+          <li key={o.id}>
+            <Photo url={o.restaurant.photo_url} name={o.restaurant.name} />
+            <div>
+              <strong>{o.restaurant.name}</strong> <Pill status={o.status} />
+              <p>{o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</p>
+              <small>
+                {dayAndTime(o.created_at)}, {rupees(o.total)}
+              </small>
+            </div>
+            <div className="row">
+              <Link className={over(o) ? "secondary" : "primary"} to={`/orders/${o.id}`}>
+                {over(o) ? "Details" : o.payment_status === "PENDING" ? "Pay now" : "Track order"}
+              </Link>
+              {over(o) && (
+                <button className="secondary" onClick={() => again(o)}>
+                  Order again
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+export function OrderPage() {
+  const { id = "" } = useParams();
+  const track = useTracking("CUSTOMER", id);
+  const { data: order, error, reload } = usePoll<Order>("CUSTOMER", `/orders/${id}`, 10000);
+  const again = useReorder();
+  useTitle(order ? `Order from ${order.restaurant.name}` : "Your order");
+  // The stream says that something changed; the order has the times and names.
+  const riderKnown = track.rider !== null;
+  useEffect(() => void reload(), [track.status, riderKnown, reload]);
+  if (!order)
+    return (
+      <main className="band results">
+        <Problem>{error}</Problem>
+        {error && <Link to="/orders">Back to your orders</Link>}
+      </main>
+    );
+
+  const status = track.status ?? order.status;
+  const unpaid = order.payment_status === "PENDING" && status === "PLACED";
+  const finished = status === "DELIVERED" || status === "CANCELLED";
+  const home = order.delivery_address!;
+  const rider = finished ? null : track.rider;
+  const pins: Pin[] = [
+    { id: "restaurant", kind: "restaurant", label: order.restaurant.name, ...at(order.restaurant) },
+    { id: "home", kind: "home", label: "You", ...at(home) },
+    ...(rider
+      ? [{ id: "rider", kind: "rider" as const, label: order.rider_name ?? "Your rider", faded: rider.stale, ...at(rider) }]
+      : []),
+  ];
+  const line = finished
+    ? undefined
+    : [...(rider ? [at(rider)] : []), ...(status === "PICKED_UP" && rider ? [] : [at(order.restaurant)]), at(home)];
+  const headline = unpaid
+    ? "Pay to send it to the kitchen"
+    : status === "READY" && (rider || order.rider_id)
+      ? `${order.rider_name ?? "A rider"} is collecting your food`
+      : HEADLINE[status];
+
+  return (
+    <main className="follow">
+      <LiveMap label="Your order on the map" pins={pins} line={line} />
+      <section className="sheet">
+        <Link to="/orders" className="soft">
+          Your orders
+        </Link>
+        {track.minutes !== null && !finished && (
+          <p className="eta" aria-live="polite">
+            <b>{track.minutes}</b> min
+          </p>
+        )}
+        <h1 aria-live="polite">{headline}</h1>
+        {rider?.stale && <p className="notice">Your rider's signal dropped. The map shows where they were last seen.</p>}
+        {!track.connected && !finished && track.status && <p className="soft">Reconnecting…</p>}
+        {order.cancellation_reason && <p>Reason: {order.cancellation_reason}</p>}
+        {unpaid && (
+          <div className="pay">
+            <Action
+              run={async () => {
+                await api("CUSTOMER", "/payments/checkout", { body: { order_id: id } });
+                await reload();
+              }}
+            >
+              Pay {rupees(order.total)}
+            </Action>
+            <small>Payments are in test mode. No money is taken.</small>
+          </div>
+        )}
+        <Steps order={order} status={status} />
+        <section>
+          <h2>{order.restaurant.name}</h2>
+          <p className="soft">
+            Order #{shortId(order.id)}, {dayAndTime(order.created_at)}
+          </p>
+          <ul className="receipt">
+            {order.items.map((i, n) => (
+              <li key={n}>
+                <span>
+                  {i.quantity} × {i.name}
+                </span>
+                <span>{rupees(i.subtotal)}</span>
+              </li>
+            ))}
+            <li>
+              <strong>Total</strong>
+              <strong>{rupees(order.total)}</strong>
+            </li>
+          </ul>
+          <p className="to">
+            <Icon name="pin" size={18} /> {home.address}
+          </p>
+          {finished && (
+            <button className="secondary" onClick={() => again(order)}>
+              Order again
+            </button>
+          )}
+        </section>
+        <Help orderId={id} />
+        {status === "PLACED" && (
+          <Action
+            className="quiet danger"
+            run={async () => {
+              if (!confirm("Cancel this order?")) return;
+              await api("CUSTOMER", `/orders/${id}/status`, { body: { status: "CANCELLED" } });
+              await reload();
+            }}
+          >
+            Cancel order
+          </Action>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function Steps({ order, status }: { order: Order; status: Status }) {
+  if (status === "CANCELLED") return null;
+  const steps: [Status, string, string | null][] = [
+    ["PLACED", "Order placed", order.created_at],
+    ["ACCEPTED", "Restaurant accepted", order.accepted_at],
+    ["READY", "Food ready", order.ready_at],
+    ["PICKED_UP", "Picked up", order.picked_up_at],
+    ["DELIVERED", "Delivered", order.delivered_at],
+  ];
+  const reached = steps.findIndex(([s]) => s === status);
+  return (
+    <ol className="steps">
+      {steps.map(([s, label, time], n) => (
+        <li key={s} className={n <= reached ? "done" : ""} aria-current={n === reached ? "step" : undefined}>
+          {label}
+          {time && <time>{clock(time)}</time>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Help({ orderId }: { orderId: string }) {
+  const [log, setLog] = useState<{ mine: boolean; text: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const ask = async (question: string) => {
+    if (!question.trim() || busy) return;
+    setBusy(true);
+    setLog((l) => [...l, { mine: true, text: question }]);
+    const text = await api<{ answer: string }>("CUSTOMER", "/support/ask", { body: { order_id: orderId, question } }).then(
+      (a) => a.answer,
+      (e: Error) => e.message,
+    );
+    setLog((l) => [...l, { mine: false, text }]);
+    setBusy(false);
+  };
+  return (
+    <section className="help">
+      <h2>Need help?</h2>
+      <div className="log" aria-live="polite">
+        {log.map((m, n) => (
+          <p key={n} className={m.mine ? "mine" : ""}>
+            {m.text}
+          </p>
+        ))}
+        {busy && <p className="typing">Checking your order…</p>}
+      </div>
+      <div className="row">
+        {["Where is my order?", "Why is it late?"].map((q) => (
+          <button key={q} className="chip" disabled={busy} onClick={() => ask(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem("q") as HTMLInputElement;
+          void ask(input.value);
+          input.value = "";
+        }}
+      >
+        <input name="q" aria-label="Ask about this order" placeholder="Ask about this order" maxLength={2000} />
+        <button className="secondary" disabled={busy}>
+          Ask
+        </button>
+      </form>
+    </section>
+  );
+}

@@ -20,7 +20,7 @@ export function Apply({ me, onSent }: { me: Me; onSent: () => Promise<void> }) {
   const kitchen = me.role === "RESTAURANT";
   const steps = ["Email confirmed", kitchen ? "Restaurant details" : "Vehicle details", "We check them", kitchen ? "Start selling" : "Start riding"];
   return (
-    <main className="apply">
+    <main className="desk apply">
       <ol className="path">
         {steps.map((s, n) => (
           <li key={s} className={n < step ? "done" : ""} aria-current={n === step ? "step" : undefined}>

@@ -66,6 +66,7 @@ class OrderRestaurant(BaseModel):
     address: str
     lat: float
     lng: float
+    photo_url: str | None = None
 
 
 class OrderResponse(BaseModel):

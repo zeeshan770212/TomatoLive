@@ -178,14 +178,15 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/customer/addresses`, `/{id}` | Saved addresses |
 | `GET`, `PUT` | `/api/restaurant/application`, `/api/rider/application` | Apply, or correct an application |
 | `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
-| `GET` | `/api/restaurants` | Approved restaurants with something on sale |
-| `POST`, `PATCH` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}` | Add or change a dish; the restaurant itself only |
+| `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, and `cuisine` |
+| `GET` | `/api/restaurants/{id}`, `/{id}/menu`, `/api/photos/{id}` | Public. One restaurant, its dishes, a photo |
+| `PATCH`, `PUT` | `/api/restaurants/{id}`, `/{id}/photo` | Description, cuisines, hours, pausing, and photo; the restaurant itself only |
+| `POST`, `PATCH`, `DELETE`, `PUT` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}`, `.../photo` | Add, change, or remove a dish, or set its photo; the restaurant itself only |
 | `GET` | `/api/orders` | The caller's own orders; staff see all |
 | `POST` | `/api/payments/checkout` | Mock payment page; absent when `APP_ENV=production` |
 | `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
 | `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
 | `GET` | `/api/operations/overview` | Counts, online riders, active orders; staff only |
-| `GET`, `POST` | `/api/demo`, `/api/demo/session` | Demo accounts; only with `ENABLE_DEMO=true` |
 
 Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie:
 
@@ -385,7 +386,6 @@ Do not require additional request fields on the fixed minimal examples. Optional
 
 ```http
 GET /api/restaurants/{restaurant_id}/menu
-Authorization: Bearer <any-role-jwt>
 ```
 
 Returns the available items, which is how a client obtains `menu_item_id`:
@@ -506,6 +506,8 @@ Additional non-sensitive fields may be added, but the required fields must not b
 | Missing Idempotency-Key | 400 | `IDEMPOTENCY_KEY_REQUIRED` |
 | Invalid payload | 422 | `VALIDATION_ERROR` |
 | Restaurant/menu item unavailable | 422 | `VALIDATION_ERROR`, naming the field |
+| Restaurant closed or paused | 409 | `RESTAURANT_CLOSED` |
+| Address beyond `DELIVERY_MAX_DISTANCE_M`, for signed-in customers | 409 | `TOO_FAR` |
 | Same key, different payload | 409 | `IDEMPOTENCY_CONFLICT` |
 | Caller is not a customer | 403 | `FORBIDDEN` |
 | Database unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |

@@ -24,13 +24,27 @@ export type Restaurant = {
   id: string;
   name: string;
   address: string;
+  description: string | null;
+  cuisines: string[];
+  photo_url: string | null;
+  is_open: boolean;
+  is_accepting_orders: boolean;
+  opens_at: string | null;
+  closes_at: string | null;
+  pure_veg: boolean;
   item_count: number;
-  price_from: number;
+  price_from: number | null;
+  distance_m: number | null;
+  matching_dishes: string[];
 } & Point;
+export type FoodType = "VEG" | "EGG" | "NON_VEG";
 export type MenuItem = {
   id: string;
   name: string;
   description: string | null;
+  category: string | null;
+  food_type: FoodType | null;
+  photo_url: string | null;
   price: number;
   is_available: boolean;
 };
@@ -40,11 +54,11 @@ export type Order = {
   total: number;
   payment_status: "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED";
   restaurant_id: string;
-  restaurant: { name: string; address: string } & Point;
+  restaurant: { name: string; address: string; photo_url: string | null } & Point;
   rider_id: string | null;
   rider_name: string | null;
   customer_name: string | null;
-  items: { name: string; quantity: number; subtotal: number }[];
+  items: { menu_item_id: string | null; name: string; quantity: number; subtotal: number }[];
   delivery_address: ({ address: string | null } & Point) | null;
   customer_note: string | null;
   cancellation_reason: string | null;
@@ -86,7 +100,6 @@ export type Overview = {
   riders: ({ id: string; active_orders: number; capacity: number } & Point)[];
   active_orders: Order[];
 };
-export type Demo = { centre: Point; restaurants: { id: string; name: string }[] };
 
 export const CITY: Point = { lat: 17.385, lng: 78.4867 };
 
@@ -168,15 +181,16 @@ export class ApiError extends Error {
 type Options = { method?: string; body?: unknown; headers?: Record<string, string> };
 
 export async function api<T>(role: Role | null, path: string, options: Options = {}): Promise<T> {
+  const photo = options.body instanceof Blob;
   const send = (token: string | null) =>
     fetch(`/api${path}`, {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers: {
-        ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(options.body === undefined || photo ? {} : { "Content-Type": "application/json" }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options.headers,
       },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: photo ? (options.body as Blob) : options.body === undefined ? undefined : JSON.stringify(options.body),
     }).catch(() => {
       throw new ApiError("Can't reach Tomato Live. Check your connection and try again.", "OFFLINE", 0);
     });
@@ -185,7 +199,7 @@ export async function api<T>(role: Role | null, path: string, options: Options =
     // Closed from elsewhere, or the clock is wrong: the refresh tells which.
     live[role].expires = 0;
     const token = await freshToken(role);
-    if (token) response = await send(token);
+    response = await send(token); // without one, public pages still load
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
@@ -222,6 +236,26 @@ export function useSession(role: Role): SessionState {
     };
   }, [role]);
   return state;
+}
+
+/** Shrinks a photo in the browser, so a phone does not upload 10 MB. The server checks it again. */
+export async function uploadPhoto<T>(path: string, file: File): Promise<T> {
+  let body: Blob = file;
+  try {
+    const picture = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, 1600 / Math.max(picture.width, picture.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(picture.width * scale);
+    canvas.height = Math.round(picture.height * scale);
+    const pen = canvas.getContext("2d")!;
+    pen.fillStyle = "#fff";
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    body = (await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.88))) ?? file;
+  } catch {
+    /* not a picture this browser can read: let the server say so */
+  }
+  return api<T>("RESTAURANT", path, { method: "PUT", body });
 }
 
 /** Loads now and then every `ms`. A failed refresh keeps the last good data on screen. */

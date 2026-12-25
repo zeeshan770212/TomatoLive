@@ -36,7 +36,7 @@ export function Account({ role, children }: { role: Role; children?: React.React
   const [saved, setSaved] = useState("");
   const list = devices.data?.sessions ?? [];
   return (
-    <main className="account">
+    <main className="desk account">
       <h1>Your account</h1>
       {me.data && (
         <section>

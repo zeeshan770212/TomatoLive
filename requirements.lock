@@ -70,6 +70,8 @@ opentelemetry-api==1.46.2
     # via fastapi
 packaging==26.3
     # via kombu
+pillow==13.0.0
+    # via tomato-live (pyproject.toml)
 prometheus-client==0.27.0
     # via tomato-live (pyproject.toml)
 prompt-toolkit==3.0.53

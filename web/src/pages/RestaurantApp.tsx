@@ -1,22 +1,54 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { NavLink, Route, Routes } from "react-router";
-import { api, type Me, type MenuItem, type Order, usePoll } from "../api";
-import { Action, Bar, clock, Plate, Problem, rupees, shortId, since, useNow } from "../ui";
+import { useEffect, useState } from "react";
+import { Link, Route, Routes } from "react-router";
+import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant, uploadPhoto, usePoll } from "../api";
+import { Drawn, Photo } from "../art";
+import {
+  Action, bySection, clock, dayAndTime, Dialog, FoodMark, Form, hour, Icon, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
+} from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
+const CUISINES = [
+  "Andhra", "Bakery", "Bengali", "Beverages", "Biryani", "Burgers", "Cafe", "Chaat", "Chinese", "Desserts", "Fast food",
+  "Gujarati", "Healthy", "Hyderabadi", "Ice cream", "Italian", "Kebabs", "Kerala", "Mughlai", "North Indian", "Pizza",
+  "Rajasthani", "Rolls", "Seafood", "South Indian", "Sweets", "Thali",
+];
+
 export function RestaurantApp() {
   const { data: me, error, reload } = usePoll<Me>("RESTAURANT", "/auth/me", 10_000);
+  const id = me?.restaurant_id ?? null;
   const trading = me?.approval_status === "APPROVED" || me?.approval_status === "SUSPENDED";
+  const page = usePoll<Restaurant>("RESTAURANT", id && `/restaurants/${id}`, 30_000);
+  const active = usePoll<{ orders: Order[] }>("RESTAURANT", trading ? "/orders?active=true&limit=100" : null, 2500);
+  const orders = [...(active.data?.orders ?? [])].reverse(); // oldest first: cook in order
+  const fresh = orders.filter((o) => o.status === "PLACED" && o.payment_status === "SUCCEEDED").length;
+  useTitle(fresh ? `(${fresh}) New orders` : "Restaurant");
   return (
-    <div className="page">
-      <Bar role="RESTAURANT">
-        <strong>{me?.restaurant?.name}</strong>
-        <NavLink to="/restaurant" end>
-          {trading ? "Orders" : "Application"}
-        </NavLink>
-        {me?.restaurant_id && <NavLink to="/restaurant/menu">Menu</NavLink>}
-      </Bar>
+    <Shell
+      home="/restaurant"
+      note="Restaurant"
+      links={[
+        trading
+          ? { to: "/restaurant", label: "Orders", icon: "receipt", count: fresh }
+          : { to: "/restaurant", label: "Application", icon: "shield" },
+        ...(id
+          ? ([
+              { to: "/restaurant/menu", label: "Menu", icon: "menu" },
+              { to: "/restaurant/page", label: "My page", icon: "store" },
+            ] as const)
+          : []),
+        ...(trading ? ([{ to: "/restaurant/history", label: "Past orders", icon: "history" }] as const) : []),
+        { to: "/restaurant/account", label: "Account", icon: "user" },
+      ]}
+      head={
+        me?.restaurant && (
+          <>
+            <strong>{me.restaurant.name}</strong>
+            {me.approval_status === "APPROVED" && page.data && <Trading page={page.data} reload={page.reload} />}
+          </>
+        )
+      }
+    >
       {!me && <Problem>{error}</Problem>}
       {me?.approval_status === "SUSPENDED" && (
         <p className="notice">
@@ -24,36 +56,84 @@ export function RestaurantApp() {
         </p>
       )}
       <Routes>
-        <Route index element={me && (trading ? <Rail /> : <Apply me={me} onSent={reload} />)} />
-        <Route path="menu" element={me?.restaurant_id && <Menu id={me.restaurant_id} />} />
+        <Route
+          index
+          element={
+            me &&
+            (trading ? (
+              <>
+                {page.data && <Checklist page={page.data} />}
+                <Rail orders={orders} error={active.error} reload={active.reload} />
+              </>
+            ) : (
+              <Apply me={me} onSent={reload} />
+            ))
+          }
+        />
+        <Route path="menu" element={id && <Menu id={id} changed={page.reload} />} />
+        <Route path="page" element={page.data && <MyPage page={page.data} reload={page.reload} />} />
+        <Route path="history" element={<History />} />
         <Route path="account" element={<Account role="RESTAURANT" />} />
       </Routes>
+    </Shell>
+  );
+}
+
+function Trading({ page, reload }: { page: Restaurant; reload: () => Promise<void> }) {
+  const text = page.is_open
+    ? "Taking orders"
+    : page.is_accepting_orders
+      ? `Closed until ${hour(page.opens_at!)}`
+      : "Orders paused";
+  return (
+    <div className="trading">
+      <span className={page.is_open ? "open" : "closed"}>{text}</span>
+      <Action
+        className="secondary"
+        run={async () => {
+          await api("RESTAURANT", `/restaurants/${page.id}`, { method: "PATCH", body: { is_accepting_orders: !page.is_accepting_orders } });
+          await reload();
+        }}
+      >
+        {page.is_accepting_orders ? "Pause orders" : "Take orders again"}
+      </Action>
     </div>
   );
 }
 
-function Rail() {
-  const { data, error, reload } = usePoll<{ orders: Order[] }>(
-    "RESTAURANT",
-    "/orders?active=true&limit=100",
-    2500,
-  );
+/** What is still missing before customers get a good first look. */
+function Checklist({ page }: { page: Restaurant }) {
+  const todo: [boolean, string, string][] = [
+    [page.item_count > 0, "/restaurant/menu", "Add your first dish. Customers can't see you until you do."],
+    [!!page.photo_url, "/restaurant/page", "Add a photo of your restaurant or best dish."],
+    [page.cuisines.length > 0, "/restaurant/page", "Choose your cuisines, so people find you when they browse."],
+  ];
+  const left = todo.filter(([done]) => !done);
+  return left.length ? (
+    <section className="checklist">
+      <h2>Finish your page</h2>
+      <ul>
+        {left.map(([, to, text]) => (
+          <li key={text}>
+            <Link to={to}>{text}</Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
+}
+
+function Rail({ orders, error, reload }: { orders: Order[]; error: string | null; reload: () => Promise<void> }) {
   const now = useNow();
-  const orders = [...(data?.orders ?? [])].reverse(); // oldest first: cook in order
-  const fresh = orders.filter((o) => o.status === "PLACED" && o.payment_status === "SUCCEEDED");
-  useEffect(() => {
-    document.title = fresh.length ? `(${fresh.length}) New orders` : "Tomato Live";
-    return () => void (document.title = "Tomato Live");
-  }, [fresh.length]);
   const move = (id: string, status: string, reason?: string) => async () => {
     await api("RESTAURANT", `/orders/${id}/status`, { body: { status, reason } });
     await reload();
   };
   const columns = [
-    { title: "New", empty: "New paid orders land here.", orders: fresh },
+    { title: "New", empty: "New paid orders appear here.", orders: orders.filter((o) => o.status === "PLACED" && o.payment_status === "SUCCEEDED") },
     { title: "Cooking", empty: "Nothing on the stove.", orders: orders.filter((o) => o.status === "ACCEPTED") },
-    { title: "Ready", empty: "Finished food waits here.", orders: orders.filter((o) => o.status === "READY") },
-    { title: "Out", empty: "Nobody is out delivering.", orders: orders.filter((o) => o.status === "PICKED_UP") },
+    { title: "Ready", empty: "Finished food waits here for its rider.", orders: orders.filter((o) => o.status === "READY") },
+    { title: "On the way", empty: "Nobody is out delivering.", orders: orders.filter((o) => o.status === "PICKED_UP") },
   ];
   return (
     <main className="rail">
@@ -63,7 +143,6 @@ function Rail() {
           <h2>
             {c.title} <span>{c.orders.length}</span>
           </h2>
-          <div className="clip" />
           {c.orders.length === 0 && <p>{c.empty}</p>}
           {c.orders.map((o) => (
             <article key={o.id} className={`ticket ${o.status}`}>
@@ -80,8 +159,11 @@ function Rail() {
                   </li>
                 ))}
               </ul>
-              {o.customer_name && <p>For {o.customer_name}</p>}
               {o.customer_note && <p className="note">{o.customer_note}</p>}
+              <p className="soft">
+                {o.customer_name && `${o.customer_name}, `}
+                {rupees(o.total)}
+              </p>
               {o.status === "PLACED" && <Action run={move(o.id, "ACCEPTED")}>Accept order</Action>}
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
               {o.status === "READY" && (
@@ -106,92 +188,309 @@ function Rail() {
   );
 }
 
-function Menu({ id }: { id: string }) {
+function PhotoPicker({ label, onPick }: { label: string; onPick: (file: File) => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <div className="photo-picker">
+      <label className="secondary" aria-busy={busy}>
+        <Icon name="camera" size={18} /> {busy ? "Uploading…" : label}
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          disabled={busy}
+          onChange={async (e) => {
+            const input = e.currentTarget;
+            const file = input.files?.[0];
+            if (!file) return;
+            setBusy(true);
+            setError("");
+            await onPick(file).catch((e: Error) => setError(e.message));
+            input.value = "";
+            setBusy(false);
+          }}
+        />
+      </label>
+      <Problem>{error}</Problem>
+    </div>
+  );
+}
+
+function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
   const path = `/restaurants/${id}/menu`;
   const { data, error, reload } = usePoll<{ items: MenuItem[] }>("RESTAURANT", path);
+  const [open, setOpen] = useState<MenuItem | "new" | null>(null);
   const [problem, setProblem] = useState("");
-  const add = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const values = new FormData(form);
-    try {
-      await api("RESTAURANT", path, {
-        body: {
-          name: values.get("name"),
-          description: String(values.get("description")).trim() || undefined,
-          price: Number(values.get("price")),
-        },
-      });
-      form.reset();
-      setProblem("");
-      await reload();
-    } catch (error) {
-      setProblem((error as Error).message);
-    }
+  const refresh = async () => {
+    await Promise.all([reload(), changed()]);
   };
-  const change = (item: MenuItem, body: Partial<MenuItem>) =>
-    api("RESTAURANT", `${path}/${item.id}`, { method: "PATCH", body })
-      .then(() => setProblem(""), (e: Error) => setProblem(e.message))
-      .then(reload);
+  const items = data?.items ?? [];
+  const groups = bySection(items);
   return (
-    <main className="edit-menu">
-      <section>
+    <main className="desk">
+      <header className="line">
         <h1>Menu</h1>
-        <Problem>{error ?? problem}</Problem>
-        {data?.items.length === 0 && <p>Add your first dish. Customers can find you once you have one.</p>}
-        <ul className="dishes">
-          {data?.items.map((i) => (
-            <li key={i.id} className={i.is_available ? "" : "off"}>
-              <Plate name={i.name} size={56} />
-              <div>
-                <strong>{i.name}</strong>
-                <p>{i.description}</p>
-              </div>
-              <label className="price">
-                ₹
-                <input
-                  key={i.price}
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  defaultValue={i.price}
-                  aria-label={`Price of ${i.name}`}
-                  onBlur={(e) => {
-                    const price = Number(e.target.value);
-                    if (price > 0 && price !== i.price) void change(i, { price });
-                    else e.target.value = String(i.price);
-                  }}
-                />
-              </label>
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={i.is_available}
-                  onChange={(e) => void change(i, { is_available: e.target.checked })}
-                />
-                {i.is_available ? "On sale" : "Sold out"}
-              </label>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <form className="ticket" onSubmit={add}>
-        <h2>Add a dish</h2>
+        <button className="primary" onClick={() => setOpen("new")}>
+          Add a dish
+        </button>
+      </header>
+      <Problem>{error ?? problem}</Problem>
+      {data && !items.length && (
+        <div className="nobody">
+          <h3>Your menu is empty</h3>
+          <p>Add your first dish. Customers can find you once something is on sale.</p>
+        </div>
+      )}
+      {groups.map(([name, list]) => (
+        <section key={name} className="panel">
+          <h2>{name || (groups.length > 1 ? "No section" : "All dishes")}</h2>
+          <ul className="edit-dishes">
+            {list.map((i) => (
+              <li key={i.id} className={i.is_available ? "" : "off"}>
+                <Photo url={i.photo_url} name={i.name} />
+                <div>
+                  <span>
+                    <FoodMark type={i.food_type} /> <strong>{i.name}</strong>
+                  </span>
+                  <small>{i.description}</small>
+                  <span>{rupees(i.price)}</span>
+                </div>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={i.is_available}
+                    onChange={(e) =>
+                      void api("RESTAURANT", `${path}/${i.id}`, { method: "PATCH", body: { is_available: e.target.checked } })
+                        .then(() => setProblem(""), (e: Error) => setProblem(e.message))
+                        .then(refresh)
+                    }
+                  />
+                  {i.is_available ? "On sale" : "Sold out"}
+                </label>
+                <button className="secondary" onClick={() => setOpen(i)}>
+                  Edit
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {open && (
+        <DishDialog
+          path={path}
+          dish={open === "new" ? null : open}
+          sections={groups.map(([name]) => name).filter(Boolean)}
+          onClose={() => setOpen(null)}
+          onSaved={refresh}
+        />
+      )}
+    </main>
+  );
+}
+
+const FOOD: [FoodType, string][] = [["VEG", "Veg"], ["EGG", "Egg"], ["NON_VEG", "Non-veg"]];
+
+function DishDialog({
+  path, dish, sections, onClose, onSaved,
+}: { path: string; dish: MenuItem | null; sections: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  // Kept if the dish is saved but its photo is refused, so trying again does not add it twice.
+  const [id, setId] = useState(dish?.id ?? null);
+  useEffect(() => {
+    if (!photo) return;
+    const url = URL.createObjectURL(photo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+  return (
+    <Dialog title={dish ? "Edit dish" : "Add a dish"} onClose={onClose}>
+      <Form
+        submit="Save dish"
+        run={async (v) => {
+          const body = {
+            name: v.name,
+            price: Number(v.price),
+            food_type: v.food_type,
+            description: v.description || (id ? "" : undefined),
+            category: v.category || (id ? "" : undefined),
+          };
+          const saved = await api<MenuItem>("RESTAURANT", id ? `${path}/${id}` : path, { method: id ? "PATCH" : "POST", body });
+          setId(saved.id);
+          if (photo) await uploadPhoto(`${path}/${saved.id}/photo`, photo);
+          await onSaved();
+          onClose();
+        }}
+      >
+        <div className="with-photo">
+          <span className="photo">
+            {preview || dish?.photo_url ? <img src={preview ?? dish!.photo_url!} alt="" /> : <Drawn name={dish?.name ?? "new"} />}
+          </span>
+          <PhotoPicker label={preview || dish?.photo_url ? "Change photo" : "Add a photo"} onPick={async (file) => setPhoto(file)} />
+        </div>
         <label>
           Name
-          <input name="name" maxLength={200} required />
+          <input name="name" defaultValue={dish?.name} maxLength={200} required />
+        </label>
+        <fieldset className="choices">
+          <legend>Type</legend>
+          {FOOD.map(([value, label]) => (
+            <label key={value}>
+              <input type="radio" name="food_type" value={value} defaultChecked={dish?.food_type === value} required />
+              <FoodMark type={value} /> {label}
+            </label>
+          ))}
+        </fieldset>
+        <label>
+          Price in rupees
+          <input name="price" type="number" inputMode="decimal" min="1" max="100000" step="0.01" defaultValue={dish?.price} required />
+        </label>
+        <label>
+          Menu section
+          <input name="category" list="sections" defaultValue={dish?.category ?? ""} maxLength={60} placeholder="Starters, Biryani, Drinks…" />
+          <datalist id="sections">
+            {sections.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
         </label>
         <label>
           Description
-          <input name="description" maxLength={500} />
+          <textarea name="description" rows={2} defaultValue={dish?.description ?? ""} maxLength={500} />
         </label>
-        <label>
-          Price in rupees
-          <input name="price" type="number" min="1" max="100000" step="0.01" required />
-        </label>
-        <button className="primary">Add dish</button>
-        <small>{data?.items.length ? `Cheapest dish now: ${rupees(data.items[0]!.price)}` : ""}</small>
-      </form>
+      </Form>
+      {dish && (
+        <Action
+          className="quiet danger"
+          run={async () => {
+            if (!confirm(`Remove ${dish.name} from your menu?`)) return;
+            await api("RESTAURANT", `${path}/${dish.id}`, { method: "DELETE" });
+            await onSaved();
+            onClose();
+          }}
+        >
+          Remove this dish
+        </Action>
+      )}
+    </Dialog>
+  );
+}
+
+function MyPage({ page, reload }: { page: Restaurant; reload: () => Promise<void> }) {
+  const [cuisines, setCuisines] = useState(page.cuisines);
+  const [always, setAlways] = useState(!page.opens_at);
+  const [saved, setSaved] = useState(false);
+  return (
+    <main className="desk">
+      <header className="line">
+        <h1>My page</h1>
+        <Link to={`/restaurants/${page.id}`}>See it as a customer</Link>
+      </header>
+      <section className="panel cover">
+        <Photo url={page.photo_url} name={page.name} />
+        <PhotoPicker
+          label={page.photo_url ? "Change photo" : "Add a photo"}
+          onPick={async (file) => {
+            await uploadPhoto(`/restaurants/${page.id}/photo`, file);
+            await reload();
+          }}
+        />
+        <small>This is the first thing customers see. A wide photo of your best dish works well.</small>
+      </section>
+      <section className="panel">
+        <Form
+          submit="Save"
+          run={async (v) => {
+            setSaved(false);
+            const hours = always ? { opens_at: null, closes_at: null } : { opens_at: v.opens_at, closes_at: v.closes_at };
+            const body = { description: v.description, cuisines, ...hours };
+            await api("RESTAURANT", `/restaurants/${page.id}`, { method: "PATCH", body });
+            await reload();
+            setSaved(true);
+          }}
+        >
+          <fieldset className="choices">
+            <legend>Cuisines, up to 5</legend>
+            {CUISINES.map((c) => (
+              <label key={c}>
+                <input
+                  type="checkbox"
+                  checked={cuisines.includes(c)}
+                  disabled={cuisines.length >= 5 && !cuisines.includes(c)}
+                  onChange={(e) => setCuisines(e.target.checked ? [...cuisines, c] : cuisines.filter((x) => x !== c))}
+                />
+                {c}
+              </label>
+            ))}
+          </fieldset>
+          <label>
+            About your food
+            <textarea name="description" rows={2} defaultValue={page.description ?? ""} maxLength={500} />
+          </label>
+          <label className="switch">
+            <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
+            Open around the clock
+          </label>
+          {!always && (
+            <div className="row">
+              <label>
+                Opens
+                <input name="opens_at" type="time" defaultValue={page.opens_at?.slice(0, 5) ?? "10:00"} required />
+              </label>
+              <label>
+                Closes
+                <input name="closes_at" type="time" defaultValue={page.closes_at?.slice(0, 5) ?? "22:00"} required />
+              </label>
+            </div>
+          )}
+        </Form>
+        {saved && <p role="status">Saved.</p>}
+      </section>
+      <section className="panel">
+        <h2>{page.name}</h2>
+        <p>{page.address}</p>
+        <small>We checked your name, address and licence. To change them, contact support.</small>
+      </section>
+    </main>
+  );
+}
+
+function History() {
+  const { data, error } = usePoll<{ orders: Order[] }>("RESTAURANT", "/orders?active=false&limit=100", 15_000);
+  return (
+    <main className="desk">
+      <h1>Past orders</h1>
+      <Problem>{error}</Problem>
+      {data?.orders.length === 0 && <p>Finished orders are kept here.</p>}
+      {!!data?.orders.length && (
+        <div className="scroll panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Time</th>
+                <th>Dishes</th>
+                <th>Status</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.orders.map((o) => (
+                <tr key={o.id}>
+                  <td>#{shortId(o.id)}</td>
+                  <td>{dayAndTime(o.created_at)}</td>
+                  <td>{o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</td>
+                  <td>
+                    <Pill status={o.status} />
+                  </td>
+                  <td>{rupees(o.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </main>
   );
 }

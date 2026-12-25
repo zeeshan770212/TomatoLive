@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.types import to_major
 from app.models import Assignment, Order, OrderItem, Restaurant, Rider, User
+from app.modules.catalog.photos import photo_url
 from app.modules.orders.schemas import (
     DeliveryAddress,
     OrderItemResponse,
@@ -59,6 +60,7 @@ def order_responses(
             address=restaurant.address_text,
             lat=restaurant.latitude,
             lng=restaurant.longitude,
+            photo_url=photo_url(restaurant.photo_id),
         )
         for restaurant in session.scalars(
             select(Restaurant).where(Restaurant.id.in_({order.restaurant_id for order in orders}))

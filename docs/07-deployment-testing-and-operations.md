@@ -309,7 +309,7 @@ The following are the initial configuration contract. Values are defaults for lo
 | `OUTBOX_BATCH_SIZE` | `100` | No | Maximum events claimed per batch |
 | `LOG_LEVEL` | `INFO` | No | Structured log threshold |
 | `METRICS_ENABLED` | `true` | No | Exposes internal metrics endpoint |
-| `ENABLE_DEMO` | `false` | No | One-click demo sign-in for every role, admin included; must be `false` in production |
+| `DELIVERY_MAX_DISTANCE_M` | `8000` | No | How far a restaurant delivers; farther ones are not listed and cannot be ordered from |
 | `AI_PROVIDER` | `mock` | No | `mock` (no AI, template answers), `gemini`, or `groq` |
 | `AI_API_KEY` | Empty | Conditional | Provider key. Without one, answers come from the template |
 | `AI_MODEL` | Empty | No | Model name; empty uses the provider's default |
@@ -649,6 +649,7 @@ migrations/versions/
   0008_operations_support.py
   0009_constraint_and_index_review.py
   0010_accounts_and_approvals.py
+  0011_storefront.py
 ```
 
 This sequence is owned by Document 02. Avoid one giant migration that is hard to review.

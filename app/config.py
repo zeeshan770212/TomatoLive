@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     eval_max_customers: int = Field(1000, ge=1)
     eval_token_expire_minutes: int = Field(1440, ge=1)
 
-    enable_demo: bool = False
+    delivery_max_distance_m: int = Field(8000, ge=1)
 
     email_provider: Literal["log", "smtp"] = "log"
     email_from: str = "Tomato Live <hello@tomato-live.invalid>"
@@ -118,8 +118,6 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET_KEY must be a unique value of at least 32 characters")
         if self.app_env == "production" and self.enable_eval_endpoints:
             raise ValueError("ENABLE_EVAL_ENDPOINTS must be false in production")
-        if self.app_env == "production" and self.enable_demo:
-            raise ValueError("ENABLE_DEMO must be false in production")
         if self.app_env == "production" and self.data_encryption_key is None:
             raise ValueError("DATA_ENCRYPTION_KEY is required in production")
         if self.app_env == "production" and not (

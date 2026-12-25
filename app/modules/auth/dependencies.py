@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import and_, func, select
 
@@ -101,5 +101,16 @@ def require_staff(level: str) -> Callable[[Principal], Principal]:
     return check
 
 
+def visitor(request: Request) -> Principal | None:
+    """For pages anyone may open: who is calling, if they say so."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        return current_principal(read_token(token))
+    address = request.client.host if request.client else "unknown"
+    allow("visitor", address, get_settings().rate_limit_user_per_minute)
+    return None
+
+
+Visitor = Annotated[Principal | None, Depends(visitor)]
 CurrentUser = Annotated[Principal, Depends(current_principal)]
 CurrentCustomer = Annotated[Principal, Depends(require("CUSTOMER"))]

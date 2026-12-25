@@ -45,8 +45,8 @@ a rider also orders dinner. A session from one door never works at another.
 
 A restaurant's `is_active` and a rider's `is_enabled` already decide whether they can trade, and
 dispatch, ordering, and pings already check them. A database constraint allows them to be true only
-when the status is `APPROVED`, so no code path can let an unapproved business trade. Test-hook and
-demo actors are created approved.
+when the status is `APPROVED`, so no code path can let an unapproved business trade. Test-hook
+actors are created approved.
 
 ## 4. Sessions
 

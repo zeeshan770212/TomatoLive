@@ -28,8 +28,8 @@ Kind = Literal["restaurant", "rider"]
 StaffRole = Literal["SUPPORT", "OPERATIONS", "SUPER_ADMIN"]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100_000)]
-# Accounts of the evaluation hook and the demo are not people.
-_SYSTEM_EMAILS = "%.invalid"
+# Accounts of the evaluation hook are not people.
+_SYSTEM_EMAILS = "%@eval.invalid"
 
 
 def audit(

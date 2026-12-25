@@ -54,7 +54,7 @@ def create_order(
         )
     if not _KEY.fullmatch(key):
         raise InvalidInputError("Idempotency-Key must be 1 to 128 visible ASCII characters")
-    status, response = creation.create_order(customer.user_id, key, body)
+    status, response = creation.create_order(customer, key, body)
     return JSONResponse(response, status)
 
 

@@ -1,7 +1,6 @@
 """Endpoints that exist for the web app rather than for the brief."""
 
 import uuid
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -13,9 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.api.web import mount_web
-from app.config import get_settings
 from app.infrastructure.database import transaction
-from app.main import create_app
 from app.models import Payment, Restaurant, User
 from app.modules.auth.security import create_token
 from app.modules.dispatch.engine import dispatch
@@ -188,37 +185,6 @@ def test_the_operations_overview(shop: Shop) -> None:
     assert shop.api.get("/api/operations/overview", shop.customer).status_code == 403
 
 
-@pytest.fixture
-def demo(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setattr(get_settings(), "enable_demo", True)
-    with TestClient(create_app(), base_url="https://testserver") as client:
-        yield client
-
-
-def test_demo_sign_in(demo: TestClient) -> None:
-    with ThreadPoolExecutor(4) as pool:
-        first = [r.json() for r in pool.map(lambda _: demo.get("/api/demo"), range(4))]
-    assert all(reply == first[0] for reply in first)
-    second = first[0]["restaurants"][1]["id"]
-    for role in ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN"):
-        extra = {"restaurant_id": second} if role == "RESTAURANT" else {}
-        reply = demo.post("/api/demo/session", json={"role": role, **extra}).json()
-        me = demo.get("/api/auth/me", headers=bearer({"token": reply["access_token"]})).json()
-        assert me["role"] == role
-        if role == "RESTAURANT":
-            assert me["restaurant_id"] == second
-    customer = demo.post("/api/demo/session", json={"role": "CUSTOMER"}).json()
-    listed = demo.get("/api/restaurants", headers=bearer({"token": customer["access_token"]}))
-    assert len(listed.json()["restaurants"]) == len(first[0]["restaurants"]) == 6
-    with transaction() as session:
-        assert session.scalar(select(func.count(User.id)).where(User.role == "ADMIN")) == 1
-
-
-def test_the_demo_is_off_by_default(shop: Shop) -> None:
-    assert shop.api.client.get("/api/demo").status_code == 404
-    assert shop.api.client.post("/api/demo/session", json={"role": "ADMIN"}).status_code == 404
-
-
 def test_pages_are_served_without_hiding_errors(tmp_path: Path) -> None:
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<h1>app</h1>")
@@ -226,8 +192,12 @@ def test_pages_are_served_without_hiding_errors(tmp_path: Path) -> None:
     app = FastAPI()
     mount_web(app, tmp_path)
     client = TestClient(app)
-    for path in ("/", "/customer", "/customer/orders/1", "/rider", "/ops", "/demo"):
+    for path in ("/", "/login", "/restaurants/1", "/orders/1", "/rider", "/ops"):
         assert client.get(path).text == "<h1>app</h1>"
     assert client.get("/assets/a.js").text == "1"
-    for path in ("/api/nothing", "/unknown", "/assets/../index.html"):
-        assert client.get(path).status_code == 404
+    for path in ("/api/nothing", "/demo", "/unknown", "/assets/../index.html"):
+        assert client.get(path).json()["error"]["code"] == "NOT_FOUND"
+    browser = {"Accept": "text/html,*/*"}
+    lost = client.get("/unknown", headers=browser)
+    assert (lost.status_code, lost.text) == (404, "<h1>app</h1>")
+    assert client.get("/api/nothing", headers=browser).json()["error"]["code"] == "NOT_FOUND"

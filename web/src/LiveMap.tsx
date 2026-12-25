@@ -1,7 +1,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
-import type { Point } from "./api";
+import { CITY, type Point } from "./api";
 
 export type Pin = Point & {
   id: string;
@@ -20,13 +20,14 @@ type Props = {
   pins: Pin[];
   line?: Point[];
   onPick?: (point: Point) => void;
-  dark?: boolean;
+  /** Where to look while there are no pins. */
+  centre?: Point;
   /** Refits the view when this changes. By default, when pins come or go. */
   fitKey?: string;
   label: string;
 };
 
-export function LiveMap({ pins, line, onPick, dark, fitKey, label }: Props) {
+export function LiveMap({ pins, line, onPick, centre = CITY, fitKey, label }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
@@ -40,7 +41,7 @@ export function LiveMap({ pins, line, onPick, dark, fitKey, label }: Props) {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(m);
-    m.setView([17.385, 78.4867], 14);
+    m.setView(centre, 14);
     m.on("click", (e) => pick.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
     map.current = m;
     const resize = new ResizeObserver(() => m.invalidateSize());
@@ -101,8 +102,9 @@ export function LiveMap({ pins, line, onPick, dark, fitKey, label }: Props) {
       maxZoom: 16,
       animate: false,
     });
+    if (pins.length === 1) map.current!.setZoom(16, { animate: false });
     // Only when the set of pins changes, so a moving rider does not fight the user's panning.
   }, [key]);
 
-  return <div ref={box} className={`map${dark ? " dark" : ""}`} role="region" aria-label={label} />;
+  return <div ref={box} className="map" role="region" aria-label={label} />;
 }

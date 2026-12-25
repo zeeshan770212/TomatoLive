@@ -63,12 +63,12 @@ def configure_logging(service: str, level: str) -> None:
 _CONTENT_POLICY = "; ".join(
     (
         "default-src 'self'",
-        "img-src 'self' data: https://tile.openstreetmap.org",
+        "img-src 'self' data: blob: https://tile.openstreetmap.org",
         "style-src 'self' 'unsafe-inline'",  # the map positions its markers with inline styles
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'self'",
-        "frame-ancestors 'self'",  # the demo page shows the apps side by side
+        "frame-ancestors 'none'",
     )
 )
 

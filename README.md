@@ -34,7 +34,7 @@ finishes before the others start. PostgreSQL and Redis are not published to the 
 
 | Who | Page | How they get in | Before they can work |
 |---|---|---|---|
-| Customer | `/customer` | A 6-digit code by email, no password | Nothing |
+| Customer | `/login` | A 6-digit code by email, no password | Nothing |
 | Restaurant | `/restaurant` | Email and password | Confirm the email, send food licence details, be approved |
 | Rider | `/rider` | Email and password, one phone at a time | Confirm the email, send vehicle details, be approved |
 | Staff | `/ops` | Password, then an authenticator app | Be invited by a super admin |
@@ -55,21 +55,18 @@ manage the team and read the audit log. Details are in
 
 | Page | For |
 |---|---|
-| `/customer` | Browse, order, pay, follow the rider on a map, ask AI support |
-| `/restaurant` | Accept orders, mark food ready, edit the menu |
-| `/rider` | Go online, accept offers, pick up and deliver |
-| `/ops` | See every rider and order and why one is late; approvals, customers, team, audit log |
-| `/demo` | All four side by side, signed in for you |
+| `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, order, follow the rider on a map, order again, ask AI support |
+| `/restaurant` | Accept orders and mark them ready; edit the menu, photos, cuisines, and opening hours; pause orders |
+| `/rider` | Go online, accept offers, get directions, pick up and deliver |
+| `/ops` | Every rider and order on one map, why an order is late, approvals, customers, team, audit log |
 
-`/demo` and the "Look around with a demo account" buttons need `ENABLE_DEMO=true` in `.env`. They give
-anyone who opens the page an account, including a staff one that can see customers and approve
-applications, so never use them with real customers.
+Anyone can browse; an account is needed only at checkout. Customers see only restaurants that signed
+up, were approved by staff, and have a dish on sale, so **a new installation starts with an empty
+list**. To fill it: add a restaurant at `/restaurant`, read its code in the inbox at
+<http://localhost:8025>, send the licence details, approve it at `/ops`, and add dishes. The rider app
+sends the device's real position, so allow location when it asks.
 
-In `/demo`: put the rider online, order something, pay, then accept it and mark it ready in the
-kitchen. The rider app simulates its movement by default. Under "Ride settings" it can use the
-device's GPS instead, or accept and deliver by itself.
-
-Payment is a mock: the Pay button makes the server sign a `payment.succeeded` event and process it
+Payment is in test mode, and checkout says so: the Pay button makes the server sign a `payment.succeeded` event and process it
 exactly like a webhook. Maps come from OpenStreetMap, so they need an internet connection.
 
 To work on the pages with live reload, start the stack, then run `npm install` and `npm run dev` in
@@ -232,7 +229,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `demo`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `web/` | The web apps: React and TypeScript, built into the image and served by the API |

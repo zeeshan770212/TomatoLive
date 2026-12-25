@@ -720,19 +720,6 @@ def test_support_staff_look_but_do_not_touch(shop: Shop) -> None:
     assert shop.api.status(operations, order_id, "CANCELLED").status_code == 200
 
 
-def test_the_open_demo_account_cannot_manage_staff(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(get_settings(), "enable_demo", True)
-    with TestClient(create_app(), base_url="https://testserver") as client:
-        demo = Api(client)
-        visitor = actor(post(demo, "/demo/session", {"role": "ADMIN"}))
-        assert me(demo, visitor).json()["staff_role"] == "OPERATIONS"
-        assert demo.get("/api/staff/team", visitor).status_code == 403
-        listed = demo.get("/api/staff/applications?kind=restaurant&status=APPROVED", visitor)
-        assert listed.json()["total"] == 0  # demo kitchens are not offered for suspension
-
-
 # --- Every route against every wrong caller
 
 PUBLIC = {
@@ -749,6 +736,10 @@ PUBLIC = {
     ("POST", "/api/auth/logout"),
     ("POST", "/api/payments/webhook"),
     ("POST", "/api/eval/actors"),
+    ("GET", "/api/restaurants"),
+    ("GET", "/api/restaurants/{restaurant_id}"),
+    ("GET", "/api/restaurants/{restaurant_id}/menu"),
+    ("GET", "/api/photos/{photo_id}"),
 }
 ANYONE = {"CUSTOMER", "RESTAURANT", "RIDER", "SUPPORT", "OPERATIONS", "SUPER_ADMIN"}
 STAFF = {"SUPPORT", "OPERATIONS", "SUPER_ADMIN"}
@@ -779,8 +770,10 @@ ALLOWED: dict[tuple[str, str], set[str]] = {
     ("PATCH", "/api/staff/team/{user_id}"): {"SUPER_ADMIN"},
     ("POST", "/api/staff/team/{user_id}/reset-two-step"): {"SUPER_ADMIN"},
     ("GET", "/api/staff/audit"): {"SUPER_ADMIN"},
-    ("GET", "/api/restaurants"): ANYONE,
-    ("GET", "/api/restaurants/{restaurant_id}/menu"): ANYONE,
+    ("PATCH", "/api/restaurants/{restaurant_id}"): set(),
+    ("PUT", "/api/restaurants/{restaurant_id}/photo"): set(),
+    ("PUT", "/api/restaurants/{restaurant_id}/menu/{item_id}/photo"): set(),
+    ("DELETE", "/api/restaurants/{restaurant_id}/menu/{item_id}"): set(),
     ("POST", "/api/restaurants/{restaurant_id}/menu"): set(),
     ("PATCH", "/api/restaurants/{restaurant_id}/menu/{item_id}"): set(),
     ("POST", "/api/orders"): {"CUSTOMER"},
@@ -836,6 +829,7 @@ def test_every_route_refuses_the_wrong_caller(
         ("POST", "/api/support/ask"): {"order_id": order_id, "question": "Where is it?"},
         ("POST", "/api/restaurants/{restaurant_id}/menu"): {"name": "x", "price": 1},
         ("PATCH", "/api/restaurants/{restaurant_id}/menu/{item_id}"): {"price": 1},
+        ("PATCH", "/api/restaurants/{restaurant_id}"): {"is_accepting_orders": False},
         ("POST", "/api/staff/applications/{kind}/{business_id}"): {"decision": "APPROVE"},
         ("POST", "/api/staff/customers/{user_id}/block"): {"reason": "x"},
         ("POST", "/api/staff/customers/{user_id}/unblock"): {"reason": "x"},
