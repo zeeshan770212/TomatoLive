@@ -1246,8 +1246,12 @@ Use Prometheus-compatible counters, gauges, and histograms. Initial metrics incl
 | `payment_webhook_invalid_total` | Counter | Invalid signature/timestamp events |
 | `payment_webhook_duplicate_total` | Counter | Duplicate events |
 | `outbox_pending_events` | Gauge | Pending publication backlog |
-| `outbox_publish_duration_seconds` | Histogram | Outbox publishing latency |
+| `outbox_failing_events` | Gauge | Pending events that have failed at least once |
+| `outbox_oldest_pending_seconds` | Gauge | Age of the oldest unpublished event |
+| `celery_queue_depth` | Gauge | Messages waiting in each queue |
 | `celery_tasks_failed_total` | Counter | Worker task failures |
+
+Backlog and online-rider gauges are measured by the API when `/metrics` is scraped, because worker processes expose no metrics endpoint. They read `NaN` when PostgreSQL or Redis cannot be reached.
 
 Use only bounded labels such as route template, HTTP status class, event type, and fixed reason codes. Do not use IDs or arbitrary exception messages as metric labels.
 

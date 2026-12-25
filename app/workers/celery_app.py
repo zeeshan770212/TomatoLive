@@ -1,5 +1,6 @@
 """Celery application shared by the worker and the scheduler."""
 
+import logging
 from typing import Any
 
 from celery import Celery
@@ -24,7 +25,7 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     # Redis redelivers unacknowledged messages after this long. It must exceed the longest
     # countdown (30s offer expiry, 60s retry cap), or delayed tasks are duplicated.
-    broker_transport_options={"visibility_timeout": 180},
+    broker_transport_options={"visibility_timeout": 180, "socket_connect_timeout": 5},
     broker_connection_retry_on_startup=True,
     task_soft_time_limit=45,
     task_time_limit=60,
@@ -33,12 +34,24 @@ celery_app.conf.update(
     accept_content=["json"],
     timezone="UTC",
     task_default_queue="maintenance",
+    task_routes={"dispatch.*": {"queue": "dispatch"}},
     beat_schedule={
         "worker-heartbeat": {
             "task": "system.heartbeat",
             "schedule": 10.0,
             # Heartbeats queued while no worker was running are worthless.
             "options": {"expires": 10},
+        },
+        # Overlapping runs are safe: each claims different events.
+        "publish-outbox": {
+            "task": "outbox.publish",
+            "schedule": settings.outbox_poll_interval_seconds,
+            "options": {"expires": 5},
+        },
+        "sweep-offline-riders": {
+            "task": "locations.sweep",
+            "schedule": float(settings.rider_location_sweep_interval_seconds),
+            "options": {"expires": settings.rider_location_sweep_interval_seconds},
         },
     },
 )
@@ -47,6 +60,9 @@ celery_app.conf.update(
 @setup_logging.connect
 def _configure_logging(**_: Any) -> None:
     configure_logging(settings.service_name, settings.log_level)
+    # Celery logs every task start and finish at INFO, which is several lines a second here.
+    for name in ("celery.app.trace", "celery.worker.strategy", "celery.beat"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 @task_prerun.connect

@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import redis
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import make_url, text
+from sqlalchemy import URL, create_engine, make_url, text
 
 from app.config import get_settings
 from app.infrastructure.database import get_engine, transaction
@@ -22,10 +23,21 @@ from tests.helpers import Api
 ROOT = Path(__file__).parents[2]
 
 
+def recreate_database(name: str) -> URL:
+    url = make_url(get_settings().database_url.get_secret_value()).set(database=name)
+    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        connection.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        connection.execute(text(f"CREATE DATABASE {name}"))
+    admin.dispose()
+    return url
+
+
 @pytest.fixture(scope="session", autouse=True)
 def schema() -> None:
-    database = make_url(get_settings().database_url.get_secret_value()).database
-    assert database and database.endswith("_test"), "refusing to run against a non-test database"
+    url = make_url(get_settings().database_url.get_secret_value())
+    assert url.database and url.database.endswith("_test"), "not a test database"
+    recreate_database(url.database)
     command.upgrade(Config(ROOT / "alembic.ini"), "head")
 
 
@@ -36,6 +48,11 @@ def clean(schema: None) -> Iterator[None]:
     with get_engine().begin() as connection:
         connection.execute(text(f"TRUNCATE {tables}"))
     get_redis().flushdb()
+    broker().flushdb()
+
+
+def broker() -> redis.Redis:
+    return redis.Redis.from_url(get_settings().celery_broker_url.get_secret_value())
 
 
 @dataclass

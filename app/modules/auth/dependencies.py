@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.errors import ForbiddenError
 from app.infrastructure.database import transaction
 from app.models import Restaurant, Rider, User
-from app.modules.auth.security import read_token, unauthorized
+from app.modules.auth.security import TokenClaims, read_token, unauthorized
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from login or `/api/eval/actors`")
 
@@ -25,12 +25,19 @@ class Principal:
     rider_id: uuid.UUID | None = None
 
 
-def current_principal(
+def current_claims(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> Principal:
+) -> TokenClaims:
+    """A valid token only. The caller must still check that the account is active."""
     if credentials is None:
         raise unauthorized("A bearer access token is required")
-    claims = read_token(credentials.credentials)
+    return read_token(credentials.credentials)
+
+
+CurrentClaims = Annotated[TokenClaims, Depends(current_claims)]
+
+
+def current_principal(claims: CurrentClaims) -> Principal:
     # The connection is released before the endpoint runs and opens its own transaction.
     with transaction() as session:
         row = session.execute(

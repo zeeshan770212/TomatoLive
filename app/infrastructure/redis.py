@@ -6,6 +6,8 @@ Names are fixed by Document 08, Section 5.1. Celery uses its own database.
 from functools import lru_cache
 
 import redis
+from redis.backoff import ConstantBackoff
+from redis.retry import Retry
 
 from app.config import get_settings
 
@@ -30,16 +32,26 @@ def order_channel(order_id: object) -> str:
     return f"tracking:order:{order_id}"
 
 
-@lru_cache
-def get_redis() -> redis.Redis:
-    """Lazy and thread-safe; short timeouts so a Redis outage fails fast."""
+def connect(url: str) -> redis.Redis:
+    """Short timeouts, and one quick retry for a connection dropped by a Redis restart.
+
+    The library's default retries back off for seconds, which would tie up request threads
+    during an outage.
+    """
     return redis.Redis.from_url(
-        get_settings().redis_url.get_secret_value(),
+        url,
         decode_responses=True,
         socket_connect_timeout=2,
         socket_timeout=2,
         health_check_interval=30,
+        retry=Retry(ConstantBackoff(0.05), 1),
     )
+
+
+@lru_cache
+def get_redis() -> redis.Redis:
+    """The application's client. Created on first use; safe to share between threads."""
+    return connect(get_settings().redis_url.get_secret_value())
 
 
 def check_redis() -> None:

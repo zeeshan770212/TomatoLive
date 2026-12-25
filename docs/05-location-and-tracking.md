@@ -168,7 +168,7 @@ The initial deployment operates in one city. The following names align with the 
 | `riders:geo:city` | GEO sorted set | Member = rider UUID; score/coordinate managed by Redis GEO | Current searchable rider positions |
 | `riders:last_seen` | Sorted set | Member = rider UUID; score = server-received epoch milliseconds | Fast stale-rider discovery and freshness checks |
 | `rider:location:{rider_id}` | Hash | `lat`, `lng`, `received_at_ms`, optional GPS metadata, optional sequence | Latest location snapshot for tracking and diagnostics |
-| `auth:active:{user_id}` | String, 30-second TTL | `1` or `0` | Cached account-enabled flag, so a ping needs no PostgreSQL read on a cache hit |
+| `auth:active:{user_id}` | String, 30-second TTL | The rider's profile ID, or `0` if the account or rider is disabled | Lets a ping check identity and eligibility without a PostgreSQL read on a cache hit |
 | `tracking:rider:{rider_id}` | Pub/Sub channel | Location and stale-location events | Fan-out of one rider's location to authorized tracking connections |
 | `tracking:order:{order_id}` | Pub/Sub channel | Status and assignment events | Fan-out of order lifecycle changes to order subscribers |
 
@@ -288,7 +288,7 @@ Optional properties must not be required by the evaluator. The backend must acce
 
 Reject `NaN`, positive/negative infinity, non-numeric values, missing coordinates, and out-of-range coordinates. Do not silently swap latitude and longitude.
 
-The backend should avoid rejecting a rider solely because GPS accuracy is imperfect. When accuracy exceeds a configured quality threshold, the system may accept the ping for heartbeat purposes but mark it low quality and avoid using it for a precise ETA update. The threshold is configuration, not a fixed business rule from the brief.
+The backend should avoid rejecting a rider solely because GPS accuracy is imperfect. When accuracy exceeds a configured quality threshold, the system may accept the ping for heartbeat purposes but mark it low quality and avoid using it for a precise ETA update. In v1 such a ping updates everything as usual, and its published event carries `low_accuracy: true`. The threshold is configuration, not a fixed business rule from the brief.
 
 ### 7.3 Authentication and authorization
 
@@ -298,7 +298,7 @@ The backend should avoid rejecting a rider solely because GPS accuracy is imperf
 - Disabled/deactivated accounts must not continue to publish usable location updates.
 - Admin impersonation, if ever implemented, must be an explicit audited operation; it is not part of the v1 rider endpoint.
 
-A JWT is identity evidence, not a substitute for checking current account eligibility. The ping path reads the enabled flag from `auth:active:{user_id}` in Redis and falls back to PostgreSQL only on a cache miss, at most once per rider every 30 seconds. Disabling an account deletes the key, so it takes effect immediately.
+A JWT is identity evidence, not a substitute for checking current account eligibility. The ping path reads the enabled flag from `auth:active:{user_id}` in Redis and falls back to PostgreSQL only on a cache miss, at most once per rider every 30 seconds. A disabled rider can therefore keep pinging for up to 30 seconds. Code that disables an account should delete the key to make it immediate; v1 has no such endpoint.
 
 ### 7.4 Location request processing
 
@@ -349,13 +349,13 @@ Prefer obtaining the timestamp using Redis `TIME` inside the same Lua script tha
 
 ### 8.2 Optional client sequence
 
-When the rider app supplies a monotonically increasing `sequence`, store the last accepted sequence in the location metadata. Reject a ping whose sequence is less than or equal to the last accepted sequence. This prevents a delayed earlier request from overwriting a later location.
+When the rider app supplies a monotonically increasing `sequence`, store the last accepted sequence in the location metadata. Reject a ping whose sequence is less than or equal to the last accepted sequence, unless the rider has since gone offline: a restarted app may count from zero again. This prevents a delayed earlier request from overwriting a later location.
 
 The sequence is a freshness aid, not a security credential. The server must still authenticate the rider and assign its own receipt time. Sequence checking must remain optional for compatibility with the minimum request contract; when no sequence is supplied, the most recently processed request wins.
 
 ### 8.3 Duplicate requests
 
-A repeated request with the same sequence should not move the rider's location backward or make an old sample appear newer. Return a safe non-accepted/stale result or an idempotent success response that makes clear no newer position was stored. The exact HTTP mapping will be specified in Document 06.
+A repeated request with the same sequence should not move the rider's location backward or make an old sample appear newer. Return `200` with `accepted: false` and the receipt time of the position that is stored.
 
 ### 8.4 Invalid GPS jumps
 

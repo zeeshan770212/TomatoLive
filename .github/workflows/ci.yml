@@ -38,7 +38,7 @@ jobs:
       - run: ruff format --check .
       - run: mypy
       - run: pytest tests/unit
-      - run: pytest tests/integration
+      - run: pytest -n 4 tests/integration
 
   image:
     runs-on: ubuntu-latest

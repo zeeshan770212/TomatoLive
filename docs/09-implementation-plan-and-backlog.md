@@ -133,8 +133,19 @@ CI passed on GitHub on its first run.
 
 Left for later phases by design:
 
-- [ ] `ORDER_READY` events are stored in the outbox but not yet published (WP-4).
-- [ ] Ownership tests for rider location and offers, which need those endpoints (WP-5, WP-6). Pickup and delivery are tested with an assignment inserted directly.
+- [ ] Ownership tests for rider offers, which need that endpoint (WP-6). Pickup and delivery are tested with an assignment inserted directly.
+
+**Phase C status (2026-12-25): exit gate met locally.** 139 integration tests pass, 42 of them new, including a crash between sending and marking an event, sweeps racing fresh pings, and the 59 and 61 second boundaries. Ten more deliberate bugs were each caught. On the live Compose stack, on a laptop:
+
+| Check | Result |
+|---|---|
+| `ORDER_READY` written to published | p50 0.59 s, p95 0.90 s |
+| Worker killed while 20 orders became `READY` | All 80 events waited; published 2.1 s after restart |
+| Redis stopped | Pings returned 503 in 63 ms; orders still progressed; nothing lost |
+| 150 of 200 riders silent for 60 seconds | Removed from search; the other 50 stayed online |
+| 6,000 pings through one API process | 830 per second, p95 81 ms, while other tests were running |
+
+The `dispatch.order` job currently only checks that the order still needs a rider. Creating offers is Phase D.
 
 ### WP-0 — Repository and engineering foundation
 
@@ -486,7 +497,7 @@ Goal: ingest GPS pings efficiently and derive online status from server-received
 **Acceptance criteria:**
 - A rider older than 60 seconds is excluded from new dispatch candidates.
 - Sweeper removes stale riders from the searchable GEO index and maintains consistent metadata policy.
-- Candidate and acceptance paths independently check freshness; sweeper timing is not the correctness guard.
+- Candidate selection checks freshness itself; sweeper timing is not the correctness guard. Accepting an offer does not check location age (CR-18).
 - A returning rider becomes searchable only after a fresh valid ping.
 - A rider going offline while carrying an assignment does not silently lose the assignment or capacity reservation.
 

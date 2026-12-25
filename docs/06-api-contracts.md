@@ -682,7 +682,7 @@ Optional metadata may be accepted:
 
 | Field | Type | Required | Rules |
 |---|---|---:|---|
-| `lat` | Number | Yes | Finite, [-90, 90] |
+| `lat` | Number | Yes | Finite, [-85.05, 85.05], the range Redis GEO can index |
 | `lng` | Number | Yes | Finite, [-180, 180] |
 | `accuracy_m` | Number | No | Positive and finite |
 | `heading_deg` | Number | No | Finite, [0, 360) |
@@ -714,6 +714,8 @@ This endpoint must not synchronously dispatch orders, fan out to every customer 
   "received_at": "2026-12-21T14:48:05Z"
 }
 ```
+
+A ping whose `sequence` is not newer than the stored one returns `200` with `accepted: false` and the stored position's `received_at`.
 
 ### 11.5 Errors
 

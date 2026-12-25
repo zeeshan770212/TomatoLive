@@ -2,9 +2,9 @@
 
 Backend for single-city food delivery: orders, payments, rider dispatch, and live tracking.
 
-**Status:** Phases A and B. Accounts, roles, menus, idempotent orders, the order state machine,
-and signed payment webhooks work. Rider location pings, dispatch, live tracking, and AI support
-are not built yet, so an order currently stops at `READY`. The plan is in
+**Status:** Phases A to C. Accounts, roles, menus, idempotent orders, the order state machine,
+signed payment webhooks, background event delivery, and live rider locations work. Dispatch,
+customer tracking, and AI support are not built yet, so an order currently stops at `READY`. The plan is in
 [Document 09](docs/09-implementation-plan-and-backlog.md).
 
 ## Run it
@@ -58,6 +58,18 @@ Customers can register at `/api/auth/register`. To create an admin:
 docker compose exec api python -m app.modules.auth.create_admin admin@example.com
 ```
 
+## How background work and locations behave
+
+- **Events:** a status change and its event commit in one PostgreSQL transaction. The scheduler
+  publishes pending events every second. If the broker is down, events wait and are retried with
+  backoff; none are dropped. Delivery is at least once, so consumers tolerate repeats.
+- **Rider pings:** one atomic Redis script updates the search index, last-seen time, and latest
+  position. PostgreSQL is read at most once per rider every 30 seconds, and never written.
+- **Going offline:** 60 seconds without a ping removes a rider from search. Searches check the age
+  themselves, so a late cleanup cannot offer an order to an offline rider. Orders the rider is
+  already carrying are not affected.
+- **Backlogs:** `/metrics` shows pending and failing events, queue depth, and riders online.
+
 ## Develop
 
 Needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -73,7 +85,7 @@ Integration tests need real PostgreSQL and Redis; this starts throwaway ones:
 
 ```bash
 docker compose -f docker-compose.test.yml up -d --wait
-.venv/bin/pytest tests/integration
+.venv/bin/pytest -n 4 tests/integration
 docker compose -f docker-compose.test.yml down
 ```
 
@@ -92,7 +104,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `evaluation` |
-| `app/workers/` | Celery app and tasks |
+| `app/modules/` | One package per area: `auth`, `catalog`, `orders`, `payments`, `locations`, `dispatch`, `evaluation` |
+| `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

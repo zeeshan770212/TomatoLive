@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import insert
 
-from app.api.types import Longitude
+from app.api.types import GeoLatitude, Longitude
 from app.config import get_settings
 from app.infrastructure.database import transaction
 from app.models import MenuItem, Restaurant, Rider, User
@@ -28,8 +28,7 @@ Count = Annotated[int, Field(ge=0, strict=True)]
 
 
 class Near(BaseModel):
-    # Redis GEO cannot index points closer to the poles than about 85 degrees.
-    lat: Annotated[float, Field(ge=-85, le=85, allow_inf_nan=False, strict=True)]
+    lat: GeoLatitude
     lng: Longitude
 
 

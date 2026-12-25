@@ -65,7 +65,7 @@ services:
   worker:
     <<: *app
     environment: { SERVICE_NAME: worker }
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "dispatch,maintenance", "--concurrency", "4"]
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "dispatch,maintenance", "--concurrency", "4", "--without-gossip", "--without-mingle"]
     healthcheck: *heartbeat
 
   scheduler:

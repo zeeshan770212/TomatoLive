@@ -70,6 +70,8 @@ click-repl==0.4.1
     #   celery
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
+execnet==2.1.2
+    # via pytest-xdist
 fastapi==0.168.4
     # via
     #   -c requirements.lock
@@ -126,7 +128,9 @@ packaging==26.3
 pathspec==1.1.1
     # via mypy
 pluggy==1.7.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-xdist
 prometheus-client==0.27.0
     # via
     #   -c requirements.lock
@@ -168,6 +172,10 @@ pyjwt==2.15.1
     #   -c requirements.lock
     #   tomato-live (pyproject.toml)
 pytest==9.2.0
+    # via
+    #   tomato-live (pyproject.toml)
+    #   pytest-xdist
+pytest-xdist==3.9.0
     # via tomato-live (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via

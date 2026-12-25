@@ -8,28 +8,18 @@ from collections.abc import Iterator
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import CheckConstraint, Engine, create_engine, inspect, make_url, text
+from sqlalchemy import CheckConstraint, Engine, create_engine, inspect, text
 
-from app.config import get_settings
 from app.models import Base
-from tests.integration.conftest import ROOT
-
-DATABASE = "tomato_migrations_test"
+from tests.conftest import WORKER
+from tests.integration.conftest import ROOT, recreate_database
 
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    main = make_url(get_settings().database_url.get_secret_value())
-    admin = create_engine(main, isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f"DROP DATABASE IF EXISTS {DATABASE} WITH (FORCE)"))
-        connection.execute(text(f"CREATE DATABASE {DATABASE}"))
-    engine = create_engine(main.set(database=DATABASE))
+    engine = create_engine(recreate_database(f"tomato_migrations_{WORKER}_test"))
     yield engine
     engine.dispose()
-    with admin.connect() as connection:
-        connection.execute(text(f"DROP DATABASE {DATABASE} WITH (FORCE)"))
-    admin.dispose()
 
 
 def alembic(engine: Engine, *args: str) -> None:

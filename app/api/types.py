@@ -23,6 +23,10 @@ def text(max_length: int, min_length: int = 1) -> Any:
 
 # Strict: "17.3" and true are errors, not numbers.
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False, strict=True)]
+# Redis GEO cannot index points nearer the poles than this.
+GeoLatitude = Annotated[
+    float, Field(ge=-85.05112878, le=85.05112878, allow_inf_nan=False, strict=True)
+]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False, strict=True)]
 UtcDatetime = Annotated[datetime, AfterValidator(lambda value: value.astimezone(UTC))]
 Money = Annotated[float, Field(description="Major currency units, e.g. 500.00 is ₹500.00")]
@@ -52,6 +56,7 @@ _MEANINGS = {
     409: "Conflicts with the current state",
     413: "Body is too large",
     422: "Invalid request data",
+    503: "A required service is unavailable; retry",
 }
 
 
