@@ -387,16 +387,17 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 
 ## AI usage log
 
-An AI coding assistant, Claude Code, was used throughout, and wrote most of the code, tests, and
-documents in this repository under the owner's direction.
+The owner decided what to build and in what order, tested the live app, and deployed it. An AI coding
+assistant, Claude Code, was used throughout and wrote most of the code, tests, and documents under
+that direction.
 
 | Work | The owner | The assistant |
 |---|---|---|
-| Design | Brought the first design documents, and chose the order of work | Reviewed them against the brief, found gaps, and corrected them |
-| Backend (M1 to M7) | Asked for each phase and approved each push | Wrote the code, migrations, and tests |
-| Product | Asked for separate accounts per role, a real storefront, payments, real addresses, and rider directions | Proposed how, and built it |
-| Testing | | Wrote and ran the tests, load runs, browser checks, and planted bugs to test the tests |
-| Hosting | Chose the provider, and holds every account and key | Wrote the setup scripts |
+| Design | Brought the first design documents, and chose the order of work | Reviewed them against the brief, and corrected gaps |
+| Backend (M1 to M7) | Directed each phase, and approved each push | Wrote the code, migrations, and tests |
+| Product | Decided on separate accounts per role, a real storefront, maps and rider directions, handover codes at pickup and delivery, and messages and calls | Proposed how, and built it |
+| Testing | Used the live app as customer, restaurant, and rider; found the confusing size prices, the checkout that did not load, and the missing sign-in choices | Wrote and ran the automated tests, load runs, and browser checks, and fixed what was found |
+| Hosting | Chose the provider, created and resized the server, deployed every update, and holds every account and key | Wrote the setup scripts |
 
 The app itself uses Google Gemini to answer support questions; see [Ask about an order](#ask-about-an-order).
 
