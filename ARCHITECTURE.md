@@ -31,7 +31,7 @@ runs inside an HTTP request.
    A repeat with the same key returns the same order.
 2. The payment webhook is checked (signature, age, amount) and applied once. Only then can the
    restaurant accept.
-3. The restaurant marks the food `READY`. The status and an `order.ready` event commit together.
+3. The restaurant marks the food `READY`. The status and an `ORDER_READY` event commit together.
 4. Within a second the event becomes a job. The worker finds the nearest free rider in Redis,
    checks them in PostgreSQL, and makes a 30-second offer.
 5. The rider accepts, and is assigned. If they do not, the offer expires and goes to the next rider.
@@ -111,7 +111,7 @@ itself is full, and riders could then be split by city.
 | Redis | Pings and tracking return `503`; orders and payments go on. Events wait and are sent later |
 | Worker or scheduler | Events and searches wait in PostgreSQL and continue on restart |
 | AI, map search, or routing | Plain answers, moving the pin by hand, and straight lines |
-| The payment provider's webhook | The app asks the provider itself every minute |
+| The payment provider's webhook | The app asks the provider itself after a minute, then less often as the payment ages |
 
 ## What would come next
 

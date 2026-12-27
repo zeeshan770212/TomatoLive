@@ -315,6 +315,11 @@ Measured on a laptop on 27 December 2026, with rate limits on:
 
 The 32 seconds is an ignored offer running out its 30 seconds before the next rider is asked.
 
+The live site, a Google Cloud `e2-highcpu-8` (8 vCPUs) in Mumbai, passed the same 300-order run over the
+internet on the same day: all delivered, none given to two riders, none refused by the rate limit, and
+1.2 s median and 1.9 s p95 from ready to assigned. On 2 vCPUs (`e2-standard-2`) it was also correct, but
+took 8.1 s and 15.9 s.
+
 The API runs `WEB_CONCURRENCY` processes, 2 by default in Compose. Each uses up to one CPU core, about
 100 MB of memory, and up to 20 database connections; set it to the number of cores you can spare.
 
