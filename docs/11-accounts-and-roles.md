@@ -10,7 +10,7 @@ a rider also orders dinner. A session from one door never works at another.
 
 | | Customer | Restaurant | Rider | Staff |
 |---|---|---|---|---|
-| Page | `/customer` | `/restaurant` | `/rider` | `/ops` |
+| Page | `/login` | `/restaurant` | `/rider` | `/ops` |
 | Who can join | Anyone | Anyone may apply | Anyone may apply | Invited by a super admin |
 | Sign in with | Google, or a code sent by email | Google, or email and password | Google, or email and password | Password, then an authenticator app |
 | Before working | Nothing | Confirm email, send business details, be approved | Confirm email, send vehicle details, be approved | Set a password and link the app |
@@ -19,13 +19,13 @@ a rider also orders dinner. A session from one door never works at another.
 
 ## 2. What each role can do
 
-| Role | Functions in this phase |
+| Role | Functions |
 |---|---|
 | Customer | Profile, saved addresses, order, pay, track, support, see and sign out devices |
 | Restaurant | Apply, fix and resend a rejected application, prepare the menu while waiting, take orders once approved |
 | Rider | Apply, fix and resend, go online and take offers once approved |
 | Staff: support | See operations, look up accounts and applications |
-| Staff: operations | Also approve, reject, suspend, block customers, override an order |
+| Staff: operations | Also approve, reject, suspend, block customers, override an order, manage coupons, retry refunds |
 | Staff: super admin | Also invite staff, change their access, reset their second step, read the audit log |
 
 ## 3. Onboarding states
@@ -56,8 +56,9 @@ actors are created approved.
   cookie (not `Secure` on localhost) with one cookie per door. It changes at every use. Using an old
   one closes the session, because two holders means one is a thief. The previous token is tolerated
   for 30 seconds, for two tabs refreshing together.
-- **Closed when:** the user signs out, the password changes or is reset, the account is blocked, or
-  a rider signs in elsewhere.
+- **Closed when:** the user signs out, the password is reset or changed (a change keeps the current
+  device), the account is blocked, a staff member's access or second step is changed, an old refresh
+  token is used, or a rider signs in elsewhere.
 
 ## 5. Codes, passwords, and the second step
 
@@ -96,7 +97,7 @@ holds a Google token. The button shows only when `GOOGLE_CLIENT_ID` and `GOOGLE_
 | Everything else | Document 06, Section 21.1 |
 
 If Redis is down, ordinary requests are allowed, but sign-in is refused, because guesses could not
-be counted. Tokens from the evaluation hook get ten times the ordinary limits.
+be counted. Tokens from the evaluation hook get ten times the general and location limits.
 
 ## 7. Data
 
@@ -120,6 +121,7 @@ Existing restaurants and riders become `APPROVED`, and existing admins become su
 | `POST /auth/{restaurant,rider,staff}/forgot-password`, `/reset-password` | Passwords |
 | `POST /auth/staff/login`, `/auth/staff/two-step` | Staff sign-in |
 | `POST /auth/refresh`, `/auth/logout` | Sessions |
+| `GET /auth/options`, `/auth/google/start`, `/auth/google/callback` | Sign-in with Google |
 | `GET`, `PATCH /auth/me`; `POST /auth/change-password` | Own account |
 | `GET /auth/sessions`; `DELETE /auth/sessions/{id}`; `POST /auth/sessions/close-others` | Devices |
 | `GET`, `POST /customer/addresses`; `PUT`, `DELETE /customer/addresses/{id}` | Addresses |
@@ -132,9 +134,10 @@ Existing restaurants and riders become `APPROVED`, and existing admins become su
 `POST /api/auth/register` and `/api/auth/login` are replaced. They were never part of the
 assignment's contract.
 
-## 9. Also closed in this phase
+## 9. Other protections
 
-- The mock Pay button's endpoint is not mounted when `APP_ENV=production`.
+- With `APP_ENV=production` the Pay button's endpoint exists only when Razorpay is set up, so no order
+  is approved without a payment.
 - Every page gets a content security policy and the usual protective headers.
 - The general rate limits of Document 06 are enforced.
 
@@ -144,7 +147,7 @@ assignment's contract.
 <http://localhost:8025> that shows every email and delivers none. `EMAIL_PROVIDER=log` writes them
 to the log, for development without Compose. Production requires SMTP with TLS.
 
-## 11. Tests that decide it is done
+## 11. What the tests cover
 
 1. Each door's whole journey, and each door's session refused at the other three.
 2. Every route called by every wrong role and with no token, generated from the route list, so a
@@ -154,8 +157,8 @@ to the log, for development without Compose. Production requires SMTP with TLS.
 5. Unapproved, rejected, and suspended partners cannot trade, also by direct database writes.
 6. Each staff level refused what is above it.
 
-## 12. Not in this phase
+## 12. Not built
 
-Document photos (they need file storage, chosen with hosting), SMS codes, bank details and payouts,
+Document photos, SMS codes, bank details and payouts,
 staff logins inside one restaurant, and deleting an account. Licence numbers are
 collected but checked by a person, not against a government register.

@@ -44,8 +44,8 @@ stateDiagram-v2
   [*] --> PLACED
   PLACED --> ACCEPTED: restaurant, once paid
   ACCEPTED --> READY: restaurant
-  READY --> PICKED_UP: assigned rider
-  PICKED_UP --> DELIVERED: assigned rider
+  READY --> PICKED_UP: handed over with the rider's code
+  PICKED_UP --> DELIVERED: assigned rider, with the customer's code
   PLACED --> CANCELLED
   ACCEPTED --> CANCELLED
   READY --> CANCELLED
@@ -65,7 +65,7 @@ erDiagram
   orders ||--o{ order_events : history
   orders ||--o{ order_messages : "customer and rider"
   orders ||--o| dispatch_sessions : "search for a rider"
-  dispatch_sessions ||--o{ dispatch_offers : makes
+  orders ||--o{ dispatch_offers : "offered in"
   riders ||--o{ dispatch_offers : receives
   orders ||--o{ rider_assignments : "given to"
   riders ||--o{ rider_assignments : carries
@@ -76,7 +76,7 @@ sessions and codes, addresses, coupons, photos, and the audit log. Money is stor
 integers.
 
 Redis holds only what can be rebuilt: the riders' positions (a GEO index, a last-seen index, and one
-hash each), job queues, live update channels, rate limits, and cached map answers.
+hash each), job queues, live update channels, rate limits, short-lived access checks, and cached map answers.
 
 ## The three hard questions
 
@@ -103,7 +103,7 @@ itself is full, and riders could then be split by city.
 | Events saved with the order (outbox) | No event is lost if Redis or a process stops | Up to a second of delay, and jobs must tolerate repeats |
 | One offer at a time per order | The nearest rider gets a fair chance, with no races between riders | An ignored offer costs 30 seconds |
 | SSE, not WebSocket | Updates go one way, and browsers reconnect by themselves | A missed update is not replayed; the client gets the full state again |
-| ETA from straight-line distance × 1.3 at 20 km/h | Fast, free, and never unavailable | It ignores traffic |
+| ETA from straight-line distance × 1.3 at 20 km/h | Fast, free, and needs no outside service | It ignores traffic |
 | AI answers checked against the order | A wrong status or number never reaches the customer | Some good answers are replaced by plain ones |
 | One server | Cheap and simple | No failover: if the server stops, so does the site |
 

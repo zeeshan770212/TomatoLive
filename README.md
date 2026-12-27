@@ -44,7 +44,7 @@ They work on the hosted copy, and anywhere with `ENABLE_TEST_LOGINS=true` after 
 | Rider | `/rider` | `rider@tomato.test` | Password `tomato-test-2026` |
 
 Deliver to somewhere near Himayat Nagar, Hyderabad, where the test restaurant is. The rider's page uses
-your browser's real location, and offers go only to riders within 8 km of the restaurant, so from
+your browser's real location, and offers go only to riders within 8 km of the restaurant (12 km when riders are short), so from
 elsewhere set a location in the browser's developer tools (17.4005, 78.4867). `/api/eval/actors` makes
 riders anywhere. There is no public staff login, because staff can see customers' details.
 
@@ -292,13 +292,13 @@ is saved.
   a `CHECK` constraint backs this up. Open offers also hold a slot, so a burst spreads across riders.
 - **Late accepts:** the database clock decides. After 30 seconds the rider gets `409 OFFER_EXPIRED`
   and the order goes to the next nearest rider, even if no background job has noticed yet.
-- **Nobody available:** the search widens from 3 km to 8 km, then starts again every 5 seconds.
+- **Nobody available:** the search widens from 3 km to 8 km (12 km when riders are short), then starts again every 5 seconds.
 - **Lost jobs:** search state lives in PostgreSQL. If Redis loses a job, it is sent again within
   about 30 seconds.
 
 ## How background work and locations behave
 
-- **Events:** a status change and its event commit in one PostgreSQL transaction. The scheduler
+- **Events:** a status change and its event commit in one PostgreSQL transaction. The worker
   publishes pending events every second. If the broker is down, events wait and are retried with
   backoff; none are dropped. Delivery is at least once, so consumers tolerate repeats.
 - **Rider pings:** one atomic Redis script updates the search index, last-seen time, and latest
@@ -408,7 +408,7 @@ The app itself uses Google Gemini to answer support questions; see [Ask about an
 | `app/models.py` | Database schema as ORM models |
 | `app/errors.py` | The error envelope used by every JSON endpoint |
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
-| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `pricing`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
+| `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `pricing`, `orders`, `payments`, `locations`, `places`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
 | `deploy/` | Setup, HTTPS, and backups for a public server |
 | `scripts/simulator.py` | Plays a busy city through the public API and judges the result |

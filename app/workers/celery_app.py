@@ -24,7 +24,7 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     # Redis redelivers unacknowledged messages after this long. It must exceed the longest
-    # countdown (30s offer expiry, 60s retry cap), or delayed tasks are duplicated.
+    # countdown (60s retry cap), or delayed tasks are duplicated.
     broker_transport_options={"visibility_timeout": 180, "socket_connect_timeout": 5},
     broker_connection_retry_on_startup=True,
     task_soft_time_limit=45,

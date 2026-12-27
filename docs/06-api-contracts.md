@@ -28,7 +28,7 @@ This document describes the API boundary. Business rules and transaction interna
 
 1. Preserve all exact paths and required fields from the assignment.
 2. Use JSON for ordinary request and response bodies, except the SSE stream.
-3. Use UUID strings for internal entity identifiers in the initial implementation.
+3. Use UUID strings for internal entity identifiers.
 4. Require JWT authentication for user-facing endpoints, except the payment-provider webhook and explicitly enabled evaluation actor-creation hook.
 5. Enforce both role authorization and resource ownership; a valid JWT alone does not grant access to every resource.
 6. Validate all input at the API boundary and repeat correctness-critical checks in the service/database transaction.
@@ -114,7 +114,7 @@ The JWT is signed by the application using a configured secret or private key. T
 }
 ```
 
-The example timestamps are illustrative. The API must not accept tokens based only on their decoded payload; signature, expiry, issuer/audience if configured, and active-account status must be verified.
+The example timestamps are illustrative. The API must not accept tokens based only on their decoded payload; signature, expiry, and active-account status are verified.
 
 Allowed roles:
 
@@ -129,18 +129,18 @@ Role values are uppercase in JWT claims and API representations.
 
 | Endpoint / operation | CUSTOMER | RESTAURANT | RIDER | ADMIN | Unauthenticated provider |
 |---|---:|---:|---:|---:|---:|
-| Create order | Own identity | No | No | No, unless explicit admin workflow added | No |
+| Create order | Own identity | No | No | No | No |
 | Read order | Own orders | Orders belonging to own restaurant | Orders assigned to rider | Yes | No |
-| `PLACED → ACCEPTED` | No | Own restaurant only | No | Yes, audited override only | No |
-| `ACCEPTED → READY` | No | Own restaurant only | No | Yes, audited override only | No |
-| `READY → PICKED_UP` | No | No | Assigned rider only | Yes, audited override only | No |
-| `PICKED_UP → DELIVERED` | No | No | Assigned rider only | Yes, audited override only | No |
-| Cancel eligible pre-pickup order | Own order, subject to policy | Own restaurant, subject to policy | No | Yes | No |
-| Rider location ping | No | No | Matching rider only | No, unless explicit support workflow added | No |
-| List rider offers | No | No | Matching rider only | Read-only support access may be added | No |
-| Accept rider offer | No | No | Matching rider only | No, unless explicit audited override added | No |
+| `PLACED → ACCEPTED` | No | Own restaurant only | No | Operations staff; recorded as an override | No |
+| `ACCEPTED → READY` | No | Own restaurant only | No | Operations staff; recorded as an override | No |
+| `READY → PICKED_UP` | No | Own restaurant, through 9.7, if the order uses codes | Assigned rider, if it does not | Operations staff; recorded as an override | No |
+| `PICKED_UP → DELIVERED` | No | No | Assigned rider only | Operations staff; recorded as an override | No |
+| Cancel eligible pre-pickup order | Own order, subject to policy | Own restaurant, subject to policy | No | Operations staff | No |
+| Rider location ping | No | No | Matching rider only | No | No |
+| List rider offers | No | No | Matching rider only | No | No |
+| Accept rider offer | No | No | Matching rider only | No | No |
 | Track order | Own order | Own restaurant's order | Assigned rider's order | Yes | No |
-| AI support | Own order | Own restaurant's order / ops scope | Assigned order / ops scope | Yes | No |
+| AI support | Own order | Own restaurant's order | Assigned order | Yes | No |
 | Payment webhook | No | No | No | No | Yes, valid HMAC only |
 | Create evaluation actors | No | No | No | No | No; evaluation flag and deployment access required |
 
@@ -158,7 +158,7 @@ Examples:
 - A rider can list or accept offers only for their own rider profile.
 - A rider can mark an order `PICKED_UP` or `DELIVERED` only when the rider has the active assignment for that order.
 
-Return `403 FORBIDDEN` for an authenticated principal that lacks permission. Return `404 NOT_FOUND` where resource-existence hiding is part of the chosen authorization policy. Apply the policy consistently; do not leak another customer's order details in an error message.
+Return `403 FORBIDDEN` for an authenticated principal that lacks permission. Someone else's order is `403 FORBIDDEN`; one that does not exist is `404 ORDER_NOT_FOUND`. An offer made to another rider is `404 OFFER_NOT_FOUND`.
 
 ### 4.4 Authentication endpoints (supporting API)
 
@@ -179,18 +179,18 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `POST` | `/api/auth/change-password` | Everyone with a password |
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/customer/addresses`, `/{id}` | Saved addresses |
 | `GET`, `PUT` | `/api/restaurant/application`, `/api/rider/application` | Apply, or correct an application |
-| `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
+| `GET`, `POST`, `PATCH` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
 | `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, `cuisine`, `open_only`, and `pure_veg`; `sort` by `nearest`, `price`, or `name`; paged |
 | `GET` | `/api/restaurants/{id}`, `/{id}/menu`, `/api/photos/{id}` | Public. One restaurant, its dishes, a photo |
 | `PUT` | `/api/restaurants/{id}/menu/{item_id}/options` | A dish's sizes and add-ons; the restaurant itself only. In a group with `sets_price`, the chosen option's price replaces the dish's; in others it is added |
 | `POST` | `/api/orders/quote` | Customer. The bill for a basket, by the same steps as ordering; saves nothing |
 | `GET` | `/api/coupons` | Customer. Coupons they can use now |
 | `GET`, `POST`, `PATCH` | `/api/staff/coupons`, `/{id}` | Every level can look; creating and stopping need Operations |
-| `PATCH`, `PUT` | `/api/restaurants/{id}`, `/{id}/photo` | Description, cuisines, hours, pausing, and photo; the restaurant itself only |
+| `PATCH`, `PUT` | `/api/restaurants/{id}`, `/{id}/photo` | Description, cuisines, hours, usual preparation time, pausing, and photo; the restaurant itself only |
 | `POST`, `PATCH`, `DELETE`, `PUT` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}`, `.../photo` | Add, change, or remove a dish, or set its photo; the restaurant itself only |
 | `GET` | `/api/orders` | The caller's own orders; staff see all; paged |
 
-**Paging.** Lists take `limit` (1 to 100) and answer with `has_more`. Orders continue with `after`, the ID of the last order received, so new orders do not shift the pages. Restaurants and the staff's applications, customers, coupons, and audit log continue with `offset`; applications answer with `total` in place of `has_more`.
+**Paging.** Lists take `limit` (1 to 100) and answer with `has_more`. Orders continue with `after`, the ID of the last order received, so new orders do not shift the pages. Restaurants and the staff's applications, customers, coupons, refunds, and audit log continue with `offset`; applications answer with `total` in place of `has_more`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -206,7 +206,7 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET` | `/api/operations/overview` | Counts, online riders, active orders; staff only |
 | `GET`, `POST` | `/api/operations/refunds`, `/{id}/retry` | Every level can look; retrying a refused refund needs Operations |
 
-Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie:
+Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie. Google's sets the cookie and returns to the page:
 
 ```json
 {
@@ -247,14 +247,14 @@ Initial limits (configuration may tighten them, but must not loosen correctness 
 | Item `quantity` | Integer 1–20 per line |
 | `customer_note` | Optional; maximum 500 characters |
 | Address text | Required non-empty string; maximum 500 characters |
-| Latitude | Finite number from -90 through 90 |
+| Latitude | Finite number from -90 through 90; pings accept -85.05 through 85.05 |
 | Longitude | Finite number from -180 through 180 |
-| GPS accuracy | Optional finite positive number within configured limit |
+| GPS accuracy | Optional finite positive number; a position less accurate than 250 m is stored but gives no ETA |
 | Offer ID / order ID / rider ID | Valid internal identifier format |
 | Support question | 1–2,000 characters |
-| Support tool-call budget | Bounded per request by server configuration |
+| Support tool-call budget | At most 3 rounds, within `AI_REQUEST_TIMEOUT_SECONDS` |
 
-These are initial product/API limits rather than evaluator-specified exact values. Keep them centralized in schemas/configuration and document any changes.
+The brief does not set these limits.
 
 ### 5.4 Input normalization
 
@@ -308,7 +308,7 @@ Validation errors may include an array of field-specific details:
       "fields": [
         {
           "field": "items.0.quantity",
-          "issue": "must be at least 1"
+          "issue": "Input should be greater than or equal to 1"
         }
       ]
     },
@@ -317,7 +317,7 @@ Validation errors may include an array of field-specific details:
 }
 ```
 
-FastAPI's default `detail` response must be replaced or normalized by a global exception handler so the API has one consistent error format.
+A global exception handler replaces FastAPI's default `detail` response, so every error has this format.
 
 ### 6.3 Common HTTP status codes
 
@@ -325,13 +325,15 @@ FastAPI's default `detail` response must be replaced or normalized by a global e
 |---:|---|
 | `200 OK` | Successful read or successful action that returns a result |
 | `201 Created` | New resource created synchronously |
-| `202 Accepted` | Request durably accepted for asynchronous processing |
+| `202 Accepted` | An email with a code is on its way |
 | `204 No Content` | Successful operation with no response body, only where explicitly defined |
-| `400 Bad Request` | Malformed request/header syntax |
+| `303 See Other` | Google sign-in returns to the page |
+| `400 Bad Request` | A missing `Idempotency-Key`, a wrong emailed code, or an invalid Razorpay signature |
 | `401 Unauthorized` | Missing, invalid, expired, or unverifiable authentication; invalid webhook signature |
 | `403 Forbidden` | Authenticated actor lacks permission |
-| `404 Not Found` | Resource does not exist or is deliberately hidden from caller |
+| `404 Not Found` | Resource does not exist |
 | `409 Conflict` | Idempotency conflict, illegal transition, expired offer, capacity conflict, or state race |
+| `413 Payload Too Large` | Webhook body or photo is too large |
 | `422 Unprocessable Entity` | Syntactically valid request with schema/semantic validation failure |
 | `429 Too Many Requests` | Rate limit exceeded |
 | `500 Internal Server Error` | Unexpected internal failure; no stack trace in response |
@@ -344,19 +346,17 @@ FastAPI's default `detail` response must be replaced or normalized by a global e
 | `VALIDATION_ERROR` | 422 | Request fields failed validation |
 | `UNAUTHORIZED` | 401 | Authentication is absent or invalid |
 | `FORBIDDEN` | 403 | Actor lacks permission |
-| `NOT_FOUND` | 404 | Resource was not found or is hidden |
+| `NOT_FOUND` | 404 | Resource was not found |
 | `ORDER_NOT_FOUND` | 404 | Requested order unavailable |
-| `RIDER_NOT_FOUND` | 404 | Requested rider unavailable |
 | `OFFER_NOT_FOUND` | 404 | Offer unavailable to this caller |
 | `IDEMPOTENCY_KEY_REQUIRED` | 400 | Order creation omitted Idempotency-Key |
 | `IDEMPOTENCY_CONFLICT` | 409 | Same idempotency key used with a different request hash |
 | `INVALID_STATE_TRANSITION` | 409 | Requested order transition is illegal |
-| `EMAIL_ALREADY_REGISTERED` | 409 | Registration used an email that already has an account |
-| `PAYLOAD_TOO_LARGE` | 413 | Webhook body exceeds 64 KB |
+| `PAYLOAD_TOO_LARGE` | 413 | Webhook body over 64 KB, or photo over 8 MB |
 | `PAYMENT_REQUIRED` | 409 | Restaurant attempted acceptance before successful payment |
 | `PAYMENT_AMOUNT_MISMATCH` | 422 | Webhook amount does not match expected amount |
 | `INVALID_WEBHOOK_SIGNATURE` | 401 | HMAC signature is invalid |
-| `WEBHOOK_TIMESTAMP_INVALID` | 401 | Webhook timestamp is outside configured tolerance or malformed |
+| `WEBHOOK_TIMESTAMP_INVALID` | 401 | Webhook timestamp is outside configured tolerance |
 | `OFFER_EXPIRED` | 409 | Offer acceptance was attempted after expiry |
 | `OFFER_NOT_AVAILABLE` | 409 | Offer is not pending or has another terminal outcome |
 | `RIDER_CAPACITY_REACHED` | 409 | Rider has no remaining capacity at acceptance time |
@@ -367,6 +367,13 @@ FastAPI's default `detail` response must be replaced or normalized by a global e
 | `RATE_LIMITED` | 429 | Caller exceeded a configured limit |
 | `DEPENDENCY_UNAVAILABLE` | 503 | Required database, Redis, or upstream dependency is unavailable |
 | `AI_SUPPORT_UNAVAILABLE` | 503 | Order data needed for the answer cannot be read; a model outage alone uses the template fallback |
+| `RESTAURANT_CLOSED`, `TOO_FAR`, `PRICE_CHANGED`, `COUPON_NOT_USABLE` | 409 | The order cannot be placed as sent |
+| `CODE_REQUIRED`, `WRONG_CODE`, `CODE_LOCKED` | 409 | Handover codes (Section 9.6) |
+| `CHAT_CLOSED` | 409 | The order's messages are closed |
+| `INVALID_PAYMENT_SIGNATURE` | 400 | Razorpay's result does not verify |
+| `PAYMENTS_UNAVAILABLE`, `PLACES_UNAVAILABLE`, `TRACKING_UNAVAILABLE` | 503 | That service cannot answer now |
+
+A few endpoints for accounts and staff have further codes of their own; `/docs` describes each endpoint.
 
 ---
 
@@ -406,7 +413,7 @@ Do not require additional request fields on the fixed minimal examples. Optional
 GET /api/restaurants/{restaurant_id}/menu
 ```
 
-Returns the available items, which is how a client obtains `menu_item_id`:
+Returns the available items, which is how a client obtains `menu_item_id`. Each item also has `description`, `category`, `food_type`, `photo_url`, `is_available`, and `option_groups`:
 
 ```json
 {
@@ -418,6 +425,8 @@ Returns the available items, which is how a client obtains `menu_item_id`:
 ```
 
 Unknown or inactive restaurants return `404 NOT_FOUND`. Restaurants created by `/api/eval/actors` get a default menu.
+
+The restaurant itself also sees its unavailable items, and can read its menu before approval.
 
 ---
 
@@ -462,11 +471,14 @@ Content-Type: application/json
 | `items` | Array | Yes | 1–50 entries |
 | `items[].menu_item_id` | UUID string | Yes | Item must exist, be available, and belong to the selected restaurant |
 | `items[].quantity` | Integer | Yes | 1–20 |
+| `items[].option_ids` | Array of UUID strings | No | The chosen sizes and add-ons |
 | `delivery_address` | Object | Yes | Immutable order-time delivery snapshot |
 | `delivery_address.address` | String | Yes | Non-empty, maximum 500 characters |
 | `delivery_address.lat` | Number | Yes | Finite value in [-90, 90] |
 | `delivery_address.lng` | Number | Yes | Finite value in [-180, 180] |
 | `customer_note` | String | No | Maximum 500 characters |
+| `coupon_code` | String | No | 1–20 letters and digits, any case |
+| `expected_total` | Number | No | If the bill differs, the order is refused with `409 PRICE_CHANGED` |
 
 `total`, `total_minor`, `status`, `payment_status`, `customer_id`, and `assigned_rider_id` are not accepted as client inputs. They are ignored if sent and never used to set database state.
 
@@ -511,13 +523,13 @@ The database unique constraint on `(customer_id, idempotency_key)` is the concur
 }
 ```
 
-The response must include all three required fields:
+The body is the full order from Section 10.3, so it always includes:
 
 - `id`
 - `status`
 - `total`
 
-Additional non-sensitive fields may be added, but the required fields must not be renamed or removed.
+These fields must not be renamed or removed.
 
 ### 8.5 Error responses
 
@@ -566,7 +578,7 @@ Allowed requested values:
 - `DELIVERED`
 - `CANCELLED` (only where cancellation policy permits it)
 
-The client may optionally supply a bounded `reason` for cancellation if the implementation enables it:
+An optional `reason` (at most 500 characters) is recorded for cancellations:
 
 ```json
 {
@@ -589,6 +601,8 @@ Do not allow clients to set internal payment, dispatch-session, assignment, or r
 | `PICKED_UP → DELIVERED` | Assigned rider | Rider has active assignment and order is picked up; the customer's `code` if the order uses codes |
 | Eligible pre-pickup state → `CANCELLED` | Customer / associated restaurant / admin according to Document 03 | Cancellation policy and assignment/offer cleanup enforced |
 
+Operations staff may make any of these changes.
+
 The order service must check the current state and the actor-specific authorization inside the transaction. Do not trust a state value read earlier by the HTTP dependency.
 
 ### 9.4 Success response
@@ -601,7 +615,7 @@ The status change, order event, and outbox event must commit atomically. For `RE
 
 ### 9.5 Duplicate requests
 
-A repeated request that asks for the already-current status should be handled consistently. Recommended v1 behaviour:
+A repeated request that asks for the already-current status changes nothing:
 
 - If the same status is already current and the prior transition is complete, return `200 OK` with the current order representation without creating another event or dispatch job.
 - If the requested status is not a legal next transition, return `409 INVALID_STATE_TRANSITION`.
@@ -611,13 +625,13 @@ A repeated request that asks for the already-current status should be handled co
 
 | Condition | Status | Code |
 |---|---:|---|
-| Order missing or hidden | 404 | `ORDER_NOT_FOUND` |
+| Order does not exist | 404 | `ORDER_NOT_FOUND` |
 | Wrong role/resource owner | 403 | `FORBIDDEN` |
 | Payment not successful for acceptance | 409 | `PAYMENT_REQUIRED` |
 | Illegal transition | 409 | `INVALID_STATE_TRANSITION` |
 | Rider is not the assigned rider | 403 | `FORBIDDEN` |
 | Admin override with no assigned rider | 409 | `RIDER_UNAVAILABLE` |
-| The order uses codes and none was sent | 409 | `CODE_REQUIRED` |
+| The order uses codes and none was sent, or the rider asks for `PICKED_UP`, which the restaurant confirms (9.7) | 409 | `CODE_REQUIRED` |
 | Wrong code; `details.tries_left` says how many remain | 409 | `WRONG_CODE` |
 | Too many wrong codes, for 5 minutes | 409 | `CODE_LOCKED` |
 | Dependency unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |
@@ -659,6 +673,8 @@ Authorization: Bearer <access-token>
 
 **HTTP:** `200 OK`.
 
+Shortened here; `/docs` has every field, such as the bill, items, restaurant, rider, delivery address, and the time of each step.
+
 ```json
 {
   "id": "<order-uuid>",
@@ -680,11 +696,11 @@ The following are mandatory and must always be present in an order response:
 | `status` | Current order state |
 | `total` | Order total in major currency units |
 
-Other fields are additive. `uses_codes` says whether handovers need codes; `pickup_code` is only ever sent to the assigned rider and `delivery_code` only to the customer (Document 03, Section 7.4). Do not expose the customer's full delivery address to a restaurant or rider unless required for that actor's delivery workflow; apply field-level authorization where necessary.
+Other fields are additive. `uses_codes` says whether handovers need codes; `pickup_code` is only ever sent to the assigned rider and `delivery_code` only to the customer (Document 03, Section 7.4). `delivery_address` is null for the restaurant; the assigned rider gets it.
 
 ### 10.4 Errors
 
-- `404 ORDER_NOT_FOUND` when the order does not exist or is hidden.
+- `404 ORDER_NOT_FOUND` when the order does not exist.
 - `401 UNAUTHORIZED` when no valid token is supplied.
 - `403 FORBIDDEN` when the authenticated actor cannot access it.
 
@@ -733,8 +749,8 @@ Optional metadata may be accepted:
 | `lng` | Number | Yes | Finite, [-180, 180] |
 | `accuracy_m` | Number | No | Positive and finite |
 | `heading_deg` | Number | No | Finite, [0, 360) |
-| `speed_mps` | Number | No | Non-negative and finite |
-| `sequence` | Integer | No | Non-negative; monotonic when client supports it |
+| `speed_mps` | Number | No | Finite, 0 to 100 |
+| `sequence` | Integer | No | 0 to 2^53-1; increases with every ping |
 | `client_recorded_at` | Timestamp | No | Diagnostic only; not freshness authority |
 
 The backend uses server/Redis time for `received_at` and the 60-second online threshold. It must not trust a client timestamp to keep a rider online.
@@ -868,11 +884,12 @@ On successful commit, the response means this rider owns the active assignment. 
 |---|---:|---|
 | Offer expired | 409 | `OFFER_EXPIRED` |
 | Offer already accepted/rejected/expired/cancelled | 409 | `OFFER_NOT_AVAILABLE` |
-| Offer belongs to another rider | 404 or 403 | `OFFER_NOT_FOUND` / `FORBIDDEN` |
+| Offer belongs to another rider | 404 | `OFFER_NOT_FOUND` |
+| Path has another rider's ID | 403 | `FORBIDDEN` |
 | Order already assigned | 409 | `ORDER_ALREADY_ASSIGNED` |
 | Rider has no remaining capacity | 409 | `RIDER_CAPACITY_REACHED` |
 | Rider disabled/not eligible | 409 | `RIDER_UNAVAILABLE` |
-| Order no longer READY | 409 | `OFFER_NOT_AVAILABLE` or `INVALID_STATE_TRANSITION` |
+| Order no longer READY | 409 | `OFFER_NOT_AVAILABLE` |
 
 A timeout/acceptance race has exactly one winner. If expiry changes the offer from `PENDING` first, acceptance fails. If acceptance commits while the database expiry predicate is still true, expiry must subsequently do nothing. A successful response must never be sent before the database transaction commits.
 
@@ -975,6 +992,8 @@ Duplicate event:
 }
 ```
 
+An event for a payment that is already settled, or that belongs to Razorpay, is recorded and answered with `processed: false, duplicate: false`.
+
 The evaluator may only require a successful 2xx response; these fields provide an explicit diagnostic contract. The payment business operation must occur once even when the provider retries the same event.
 
 ### 14.6 Payment processing rules
@@ -993,11 +1012,12 @@ The evaluator may only require a successful 2xx response; these fields provide a
 |---|---:|---|
 | Missing or malformed signature | 401 | `INVALID_WEBHOOK_SIGNATURE` |
 | Signature mismatch | 401 | `INVALID_WEBHOOK_SIGNATURE` |
-| Timestamp invalid / outside tolerance | 401 | `WEBHOOK_TIMESTAMP_INVALID` |
+| Timestamp outside tolerance | 401 | `WEBHOOK_TIMESTAMP_INVALID` |
 | Invalid JSON or required fields | 422 | `VALIDATION_ERROR` |
-| Unknown order/payment | 404 | `ORDER_NOT_FOUND` |
+| Unknown order | 404 | `ORDER_NOT_FOUND` |
 | Body larger than 64 KB | 413 | `PAYLOAD_TOO_LARGE` |
 | Amount mismatch | 422 | `PAYMENT_AMOUNT_MISMATCH` |
+| Known event ID with a different body | 409 | `WEBHOOK_EVENT_CONFLICT` |
 | Database unavailable before commit | 503 | `DEPENDENCY_UNAVAILABLE` |
 
 Do not return `200` for a validly signed event that has not been durably recorded, unless the provider contract explicitly defines a safe retryable acknowledgement protocol. A transient database failure should cause a retryable non-2xx response.
@@ -1021,7 +1041,7 @@ ENABLE_EVAL_ENDPOINTS=true
 
 When the flag is false or absent, the route should not be exposed or must return a consistent `404 NOT_FOUND`/disabled response. The deployment used by the evaluator must set it to `true`.
 
-The endpoint should also be restricted to the evaluation environment/network when practical. Do not permit arbitrary production callers to mint privileged test actors.
+The application refuses to start in production with the flag on.
 
 ### 15.2 Exact request shape
 
@@ -1040,12 +1060,12 @@ The endpoint should also be restricted to the evaluation environment/network whe
 
 | Field | Type | Required | Validation |
 |---|---|---:|---|
-| `riders` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
-| `restaurants` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
-| `customers` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
-| `near.lat` | Number | With `near` | Finite, [-85, 85]. Without `near`: central Hyderabad |
+| `riders` | Integer | Yes | Non-negative; at most 500 (`EVAL_MAX_RIDERS`) |
+| `restaurants` | Integer | Yes | Non-negative; at most 100 (`EVAL_MAX_RESTAURANTS`) |
+| `customers` | Integer | Yes | Non-negative; at most 1000 (`EVAL_MAX_CUSTOMERS`) |
+| `near.lat` | Number | With `near` | Finite, [-85.05, 85.05]. Without `near`: central Hyderabad |
 | `near.lng` | Number | With `near` | Finite, [-180, 180] |
-| `rider_capacity` | Integer | No | Positive bounded integer; applied to created riders. Default 2 |
+| `rider_capacity` | Integer | No | 1 to 100; applied to created riders. Default 2 |
 
 The `near` coordinate supplies the seed location for generated riders and restaurants, which are placed within 1.5 km of it.
 
@@ -1128,11 +1148,14 @@ A customer cannot ask for arbitrary order IDs. The API derives the caller identi
   "order_id": "<order-uuid>",
   "answer": "Your order has been picked up. The latest estimate is approximately 8 minutes.",
   "grounded": true,
+  "generated_by": "model",
+  "delay_reason": null,
   "evidence": [
     {
       "source": "order_status",
       "value": "PICKED_UP",
-      "observed_at": "2026-12-21T14:48:05Z"
+      "unit": null,
+      "observed_at": "2026-12-21T14:48:10Z"
     },
     {
       "source": "eta",
@@ -1148,18 +1171,18 @@ The `evidence` field should contain safe summaries of actual tool results, not r
 
 ### 16.4 Tool-call contract
 
-The AI orchestrator may invoke only server-defined tools, such as:
+The AI orchestrator can use exactly these tools:
 
-- `get_order_status(order_id)`
-- `get_order_timeline(order_id)`
-- `get_rider_location(order_id)`
-- `get_order_eta(order_id)`
-- `get_dispatch_diagnostics(order_id)`
-- `classify_delay(order_id)`
+- `get_order_status`
+- `get_order_timeline`
+- `get_rider_location`
+- `get_order_eta`
+- `get_dispatch_diagnostics`
+- `classify_delay`
 
-As built, the tools take no arguments: the server binds them to one order after authorizing the caller, so the model cannot name another.
+They take no arguments: the server binds them to one order after authorizing the caller, so the model cannot name another.
 
-Tool implementations enforce authorization independently; they must not trust an order ID simply because the LLM requested it. The model must not receive direct database credentials or arbitrary SQL execution.
+The caller is authorized before the tools are created, and they can read only that order. The model must not receive direct database credentials or arbitrary SQL execution.
 
 If the backend cannot retrieve the status or location, the answer must state that the current information is unavailable. The model must not infer a current status from an old conversation or fabricate a rider location/ETA.
 
@@ -1171,8 +1194,11 @@ An authorized operations request may return:
 {
   "order_id": "<order-uuid>",
   "delay_reason": "RIDER_TIMEOUT",
-  "summary": "Three sequential offers expired before a rider accepted.",
+  "summary": "3 rider offers went unanswered while finding a rider.",
   "evidence": {
+    "order_status": "READY",
+    "stage_seconds": 210,
+    "seconds_over_expected": 90,
     "offers_sent": 3,
     "offers_expired": 3
   },
@@ -1190,7 +1216,7 @@ Allowed v1 categories:
 - `PAYMENT_DELAY`
 - `UNKNOWN`
 
-A kitchen is late (`RESTAURANT_DELAY`) once it misses the time it promised. The classification must be supported by timeline/dispatch evidence. Deterministic rules should establish the evidence/category where possible; the LLM may summarize it. A `confidence` label is qualitative and must not be represented as a calibrated probability unless calibration exists.
+A kitchen is late (`RESTAURANT_DELAY`) once it misses the time it promised. Fixed rules decide the category from the order's own times and offers, and write the summary; the AI does not. `confidence` is `HIGH`, `MEDIUM`, or `LOW`, not a probability.
 
 Every customer answer also carries `delay_reason`: one of these categories, or `null` when no stage has run over. `message` or `query` is accepted in place of `question`.
 
@@ -1226,19 +1252,13 @@ The API must authenticate and authorize before sending any order/rider data. Cus
 
 ### 17.3 Browser authentication
 
-Native browser `EventSource` does not provide a general custom-header facility. Tokens from `/api/eval/actors` are therefore also accepted here as `?token=`; the token of a real session is not, because addresses end up in logs and browser history. The frontend may use:
-
-1. `fetch()` with an Authorization header and stream parsing; or
-2. a secure HttpOnly same-site session cookie.
-
-Do not put a long-lived JWT in the query string. If a short-lived one-time stream ticket is implemented, it must be single-use, narrowly scoped to one order, short-lived, and never logged.
+Native browser `EventSource` cannot send custom headers. Tokens from `/api/eval/actors` are therefore also accepted here as `?token=`; the token of a real session is not, because addresses end up in logs and browser history. The frontend uses `fetch()` with an Authorization header and reads the stream.
 
 ### 17.4 Response headers
 
 ```http
 Content-Type: text/event-stream
 Cache-Control: no-cache, no-transform
-Connection: keep-alive
 X-Accel-Buffering: no
 ```
 
@@ -1280,23 +1300,21 @@ The stream also closes when the access token expires; reconnect with a new token
 
 ### 17.7 Terminal states
 
-After `DELIVERED` or `CANCELLED`, send the final state event and close the stream gracefully after a short flush period. Clients may still call `GET /api/orders/{id}` for the durable final representation.
+After `DELIVERED` or `CANCELLED`, send the final state event and close the stream. Clients may still call `GET /api/orders/{id}` for the durable final representation.
 
 ---
 
 ## 18. Supporting operational endpoints
 
-The following endpoints are not explicitly required by the evaluator but may be implemented when needed. They must not replace or rename fixed paths.
+These endpoints also exist:
 
-| Method | Path | Purpose | Priority |
-|---|---|---|---|
-| `GET` | `/health/live` | Process liveness | Required for deployment health |
-| `GET` | `/health/ready` | Dependency readiness | Required for deployment health |
-| `GET` | `/metrics` | Prometheus metrics, if enabled | Recommended |
-| `GET` | `/api/restaurants/{restaurant_id}/orders` | Restaurant's order queue | Optional client support |
-| `GET` | `/api/admin/dispatch/orders/{order_id}` | Authorized dispatch diagnostics | Optional operations support |
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health/live` | Process liveness |
+| `GET` | `/health/ready` | Dependency readiness |
+| `GET` | `/metrics` | Prometheus metrics, if `METRICS_ENABLED`; not reachable from outside a public server |
 
-Do not add operational endpoints to the public API without applying appropriate access control. Health endpoints must not expose secrets, environment variables, connection strings, or detailed internal dependency errors.
+Health answers contain no secrets, connection strings, or detailed internal errors.
 
 ---
 
@@ -1304,13 +1322,13 @@ Do not add operational endpoints to the public API without applying appropriate 
 
 ### 19.1 Required URLs
 
-FastAPI must expose:
+FastAPI serves:
 
 | URL | Purpose |
 |---|---|
 | `/openapi.json` | OpenAPI schema document |
 | `/docs` | Swagger UI |
-| `/redoc` | ReDoc UI, if enabled |
+| `/redoc` | ReDoc UI |
 
 The assignment explicitly requires `/docs`.
 
@@ -1329,30 +1347,7 @@ Every public endpoint should define:
 
 Do not document the payment webhook as bearer-authenticated. Document its `X-Signature` header instead. Document `/api/eval/actors` as environment-gated.
 
-### 19.3 Shared OpenAPI schemas
-
-At minimum, define reusable schemas for:
-
-- `ErrorResponse`
-- `ValidationErrorResponse`
-- `OrderSummary`
-- `OrderStatus`
-- `PaymentStatus`
-- `CreateOrderRequest`
-- `CreateOrderResponse`
-- `UpdateOrderStatusRequest`
-- `RiderLocationRequest`
-- `RiderLocationResponse`
-- `RiderOffersResponse`
-- `AcceptOfferResponse`
-- `PaymentWebhookRequest`
-- `PaymentWebhookResponse`
-- `EvalActorsRequest`
-- `EvalActorsResponse`
-- `SupportAskRequest`
-- `SupportAskResponse`
-
-### 19.4 SSE schema caveat
+### 19.3 SSE schema caveat
 
 OpenAPI can document the tracking endpoint's `text/event-stream` response and the event payload models, but generated Swagger UI is not a full interactive SSE client. Include event examples and client connection instructions in the README.
 
@@ -1364,8 +1359,8 @@ OpenAPI can document the tracking endpoint's `text/event-stream` response and th
 |---|---|
 | `POST /api/orders` | Requires `Idempotency-Key`; same key/same request returns original order, same key/different request conflicts |
 | `POST /api/orders/{id}/status` | Repeated already-completed same transition returns current state without duplicate event/side effect |
-| `POST /api/riders/{id}/location` | Latest accepted ping replaces previous location; out-of-order sequence should be rejected/ignored according to location policy |
-| `POST /api/riders/{id}/offers/{offer_id}/accept` | Only first valid atomic acceptance can succeed; subsequent attempts return accepted/current state or conflict without another assignment |
+| `POST /api/riders/{id}/location` | Latest accepted ping replaces previous location; an older `sequence` is ignored and answered with `accepted: false` |
+| `POST /api/riders/{id}/offers/{offer_id}/accept` | Only first valid atomic acceptance can succeed; later attempts get `409 OFFER_NOT_AVAILABLE` |
 | `POST /api/payments/webhook` | Unique provider event ID; duplicate event returns 2xx acknowledgement without repeating payment operation |
 | `GET` endpoints | Safe to repeat subject to authorization and freshness |
 | SSE reconnect | Re-authorize and emit a fresh snapshot; no promise of replaying all transient GPS events |
@@ -1386,9 +1381,9 @@ If an API times out after the database commit but before the client receives the
 8. Do not log Authorization headers, passwords, raw webhook signatures, or complete private addresses.
 9. Do not expose precise rider coordinates to users unrelated to an order.
 10. Apply request-size limits, input validation, and the rate limits in Section 21.1.
-11. Restrict CORS to known frontend origins; do not use wildcard origins with credentials.
+11. Send no CORS headers: the frontend is served from the same address.
 12. Ensure SSE subscriptions are removed when connections close and are scoped to the authorized order.
-13. Validate AI tool access independently of model-generated tool arguments.
+13. Give AI tools no arguments, so the model cannot choose an order.
 14. Avoid returning internal exceptions, SQL, stack traces, or infrastructure hostnames in public errors.
 
 ---
@@ -1403,8 +1398,13 @@ Redis fixed-window counters, one minute wide. Exceeding a limit returns `429 RAT
 | Location pings, each rider | `RATE_LIMIT_LOCATION_PER_MINUTE` | 120 |
 | AI support, each user | `RATE_LIMIT_SUPPORT_PER_MINUTE` | 30 |
 | Sign-in requests, each IP | `RATE_LIMIT_AUTH_PER_MINUTE` | 30 |
+| Address search, each visitor | `RATE_LIMIT_PLACES_PER_MINUTE` | 60 |
+| Visitors without sign-in, each IP | `RATE_LIMIT_USER_PER_MINUTE` | 600 |
+| Messages on orders, each user | Fixed | 20 |
+| Unknown coupon codes, each user | Fixed | 10 |
+| Photo uploads, each restaurant | Fixed | 30 |
 
-Signed webhooks, evaluation hooks, and health checks are not limited, because an evaluator sends all of its traffic from one address. Accounts from the evaluation hook get ten times the per-user limits. If Redis is unavailable, ordinary requests are allowed, but signing in returns 503, because guessing passwords and codes must stay limited. The limits on codes and wrong passwords are in Document 11.
+Signed webhooks, evaluation hooks, and health checks are not limited, because an evaluator sends all of its traffic from one address. Accounts from the evaluation hook get ten times the general and location limits; the AI support limit is the same for everyone. If Redis is unavailable, ordinary requests are allowed, but signing in returns 503, because guessing passwords and codes must stay limited. The limits on codes and wrong passwords are in Document 11.
 
 ## 22. API observability and correlation
 
@@ -1416,105 +1416,19 @@ X-Request-ID: <opaque-request-id>
 
 Include it in structured logs and the common error envelope.
 
-Recommended API metrics:
+API metrics:
 
-- `http_requests_total{method,route,status}`
-- `http_request_duration_seconds{method,route}`
-- `http_validation_errors_total{route}`
-- `http_authorization_failures_total{route}`
-- `payment_webhook_requests_total{result}`
-- `payment_webhook_duplicates_total`
-- `rider_location_requests_total{result}`
-- `sse_connections_active`
-- `sse_events_sent_total{event_type}`
-- `support_requests_total{result}`
+- `http_requests_total` and `http_request_duration_seconds`, by route
+- `rider_location_updates_total`, `rider_location_rejections_total{reason}`
+- `tracking_sse_connections_active`, `tracking_sse_disconnects_total{reason}`
+- `dispatch_assignment_conflict_total{code}`
+- `support_answers_total{written_by,reason}`, `ai_provider_requests_total{outcome}`
 
 Avoid high-cardinality metric labels such as raw order IDs, rider IDs, customer IDs, or request IDs.
 
 ---
 
-## 23. Contract test checklist
-
-The following tests should be automated and run in CI. The evaluation contract cases are marked **EVALUATOR-CRITICAL**.
-
-### 23.1 Authentication and authorization
-
-- [ ] Missing token on a protected endpoint returns `401` in the common error format.
-- [ ] Expired/invalid JWT is rejected.
-- [ ] Customer cannot read another customer's order.
-- [ ] Restaurant cannot modify another restaurant's order.
-- [ ] Rider cannot submit a location for another rider ID.
-- [ ] Rider cannot accept another rider's offer.
-- [ ] Customer cannot open another customer's tracking stream.
-- [ ] Admin override paths are explicit and audited.
-
-### 23.2 Orders and state transitions
-
-- [ ] **EVALUATOR-CRITICAL:** `POST /api/orders` accepts a valid customer JWT and `Idempotency-Key`.
-- [ ] **EVALUATOR-CRITICAL:** Order response includes `id`, `status`, and `total`.
-- [ ] Same idempotency key and same body creates one order.
-- [ ] Same idempotency key and different body returns `409 IDEMPOTENCY_CONFLICT`.
-- [ ] Concurrent same-key requests create one order.
-- [ ] Restaurant cannot accept before payment succeeds.
-- [ ] Illegal transition is rejected.
-- [ ] `READY` transition commits an outbox event; the HTTP request does not run dispatch inline.
-- [ ] Cancellation releases any active assignment/capacity exactly once according to Document 03.
-
-### 23.3 Rider location
-
-- [ ] **EVALUATOR-CRITICAL:** Minimal `{ "lat": ..., "lng": ... }` payload is accepted.
-- [ ] Invalid coordinates and non-finite values are rejected.
-- [ ] Rider/path identity mismatch is rejected.
-- [ ] Server receipt time, not client time, controls 60-second freshness.
-- [ ] Out-of-order location sequence cannot overwrite a newer accepted location.
-- [ ] Redis failure does not return a false success response.
-
-### 23.4 Dispatch offers
-
-- [ ] **EVALUATOR-CRITICAL:** `GET /api/riders/{id}/offers` returns top-level `offers` with `offer_id` and `order_id`.
-- [ ] Empty offers response is exactly `{"offers": []}`.
-- [ ] Only the authenticated rider can read their offers.
-- [ ] Offer acceptance rejects an expired offer.
-- [ ] Concurrent acceptance cannot create two active assignments.
-- [ ] Concurrent acceptance for two orders cannot exceed rider capacity.
-- [ ] A successful acceptance increments active capacity once.
-- [ ] Delivery/cancellation decrements active capacity once.
-
-### 23.5 Payment webhook
-
-- [ ] **EVALUATOR-CRITICAL:** Endpoint is exactly `POST /api/payments/webhook`.
-- [ ] **EVALUATOR-CRITICAL:** Deployment reads `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` for the evaluation environment.
-- [ ] **EVALUATOR-CRITICAL:** Test helper signs `t + "." + raw_body` with HMAC-SHA256 and the request verifies.
-- [ ] Signature is computed over raw bytes, not re-serialized JSON.
-- [ ] Invalid signature is rejected.
-- [ ] Expired/future timestamp outside tolerance is rejected.
-- [ ] Duplicate event ID is acknowledged without repeating payment processing.
-- [ ] Wrong amount is rejected.
-- [ ] Payment success does not set order status to `ACCEPTED` automatically.
-
-### 23.6 Tracking and support
-
-- [ ] **EVALUATOR-CRITICAL:** `GET /api/orders/{id}/track` returns `text/event-stream` for an authorized order.
-- [ ] First event is a current snapshot.
-- [ ] Status, assignment, location, and ETA events use documented event names and JSON payloads.
-- [ ] Reconnect returns a fresh snapshot.
-- [ ] Terminal order state closes the stream gracefully.
-- [ ] Support endpoint retrieves current order information through tools.
-- [ ] Support endpoint never fabricates a status when tools fail.
-- [ ] Customer cannot use the support endpoint to retrieve another customer's order.
-
-### 23.7 Evaluation actors
-
-- [ ] **EVALUATOR-CRITICAL:** `POST /api/eval/actors` is available when `ENABLE_EVAL_ENDPOINTS=true`.
-- [ ] **EVALUATOR-CRITICAL:** Request accepts `riders`, `restaurants`, `customers`, `near.lat`, `near.lng`, and `rider_capacity`.
-- [ ] **EVALUATOR-CRITICAL:** Response contains `riders`, `restaurants`, and `customers` arrays with the exact required fields.
-- [ ] Returned tokens authenticate through the normal JWT middleware.
-- [ ] Rider capacity equals the requested value and starts with zero active orders.
-- [ ] Endpoint is disabled when the environment flag is false.
-
----
-
-## 24. Requirement traceability
+## 23. Requirement traceability
 
 | Assignment requirement | API contract location |
 |---|---|
@@ -1534,36 +1448,5 @@ The following tests should be automated and run in CI. The evaluation contract c
 | AI support endpoint | Section 16 |
 
 ---
-
-## 25. Implementation notes and decisions to confirm
-
-The following items are explicit assumptions or implementation details that should be verified during implementation/testing:
-
-1. **Webhook amount unit:** `data.amount` uses the same unit as `total` (Section 14.4).
-2. **Webhook timestamp tolerance:** Initial default is 300 seconds. Keep configurable and ensure evaluator timestamps fall within the configured window.
-3. **Order total serialization:** Emit a decimal major-unit `total` while storing integer `total_minor`. Use Decimal-safe serialization and document whether the JSON value is numeric or string; this document chooses a JSON number for compatibility with the brief.
-4. **Evaluation actor limits:** Add safe upper bounds, but set them high enough for the stated 100-rider/300-order workload. Never silently create fewer actors than requested; return a validation error if limits are exceeded.
-5. **Evaluation response strictness:** Preserve the exact required field names and keep the returned arrays/objects minimal to avoid brittle test mismatches.
-6. **SSE client authentication:** Document whether the deployed demo uses fetch-streaming with bearer auth or secure cookies. Do not put long-lived JWTs in query parameters.
-7. **Optional login flow:** Registration/login paths are supporting APIs; the evaluator may use the actor hook for test users. Do not make test actor creation depend on public registration.
-
-Any change to a fixed path, required field, or required response shape requires an explicit assignment clarification and a corresponding contract-test update.
-
----
-
-## 26. Definition of done
-
-Document 06 is ready for implementation when:
-
-- [ ] All exact assignment endpoint paths are represented.
-- [ ] All test-hook request and response fields are represented exactly.
-- [ ] Authentication and resource ownership rules are explicit.
-- [ ] Request/response schemas are concrete enough to implement with Pydantic.
-- [ ] Status and error codes are consistent.
-- [ ] Webhook raw-body HMAC behaviour is unambiguous.
-- [ ] SSE transport, event names, auth, and reconnect behaviour are documented.
-- [ ] `/docs` and `/openapi.json` are specified.
-- [ ] Contract tests cover the evaluator-critical paths.
-- [ ] Any remaining assumptions are visible rather than silently embedded in code.
 
 **End of Document 06 — API Contracts & OpenAPI Specification.**

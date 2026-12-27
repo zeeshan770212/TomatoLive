@@ -17,7 +17,7 @@ This document defines the persistent data model for Tomato Live. It describes th
 
 The design is intentionally centered on PostgreSQL as the authoritative store for business state. Redis is used for high-frequency and ephemeral operational data such as rider coordinates, last-seen indexes, queue transport, and live event distribution. Redis is not authoritative for whether an order has been assigned or whether a payment has succeeded.
 
-This document is intended to be detailed enough to guide SQL migrations and repository/service implementation. Endpoint-level request and response contracts and full dispatch algorithms are documented separately.
+The Alembic migrations in `migrations/versions` create this schema. Endpoint-level request and response contracts and full dispatch algorithms are documented separately.
 
 ## 2. Database design goals
 
@@ -107,12 +107,12 @@ erDiagram
 
 ### 4.2 Relationship rules
 
-- A user has one role in the initial implementation: `CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`.
+- A user has one role: `CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`.
 - A restaurant account maps to one restaurant profile. A rider account maps to one rider profile.
-- Customers are represented by `users` rows with role `CUSTOMER`; a separate customer profile table is not required for the initial scope.
+- Customers are represented by `users` rows with role `CUSTOMER`; a separate customer profile table does not exist.
 - A customer can place many orders. Each order belongs to exactly one customer and one restaurant.
 - An order contains one or more item snapshots.
-- An order can have multiple payment attempts and multiple webhook events, but only one successful payment outcome is accepted for the order in the initial payment model.
+- An order has one payment row and can have multiple webhook events; only one successful payment outcome is accepted.
 - An order has at most one dispatch session. The session can create multiple offers over time.
 - An order can have multiple historical offers, but at most one `PENDING` offer at a time.
 - An order can have multiple historical assignment records, but at most one active assignment at a time.
@@ -129,9 +129,11 @@ erDiagram
 | `restaurants` | Restaurant profile and pickup coordinates | Restaurant / Users |
 | `riders` | Rider profile, capacity, and dispatch eligibility | Rider |
 | `menu_items` | Restaurant menu and current item prices | Restaurant / Orders |
+| `photos` | Pictures of restaurants and dishes | Catalogue |
 | `orders` | Main order state and delivery snapshot | Orders |
 | `order_items` | Immutable item/price snapshot for an order | Orders |
 | `idempotency_keys` | Prevent duplicate order creation on retries | Orders |
+| `coupons` | Discount codes and their limits | Pricing |
 | `payments` | Payment attempts and payment state | Payments |
 | `webhook_events` | Provider webhook deduplication and processing audit | Payments |
 | `dispatch_sessions` | Overall dispatch lifecycle for an order | Dispatch |
@@ -141,6 +143,12 @@ erDiagram
 | `order_messages` | Messages between a customer and the rider bringing the order | Orders |
 | `outbox_events` | Durable publication intent for asynchronous events | Infrastructure |
 | `delay_assessments` | Evidence-backed operational delay classification | Support / Operations |
+| `auth_sessions` | Signed-in devices and their refresh tokens | Auth |
+| `auth_codes` | One-time codes sent by email | Auth |
+| `customer_addresses` | Saved delivery addresses | Customers |
+| `audit_log` | Actions of staff | Staff |
+
+Document 11 describes the accounts behind the last four.
 
 Redis-owned data such as current rider GEO positions and last-seen timestamps is deliberately not included in this relational table catalogue. See Section 15.
 
@@ -157,11 +165,12 @@ Stores login identities and role information.
 | `id` | UUID | No | Primary key |
 | `email` | VARCHAR(320) | Yes | Normalized email address |
 | `phone` | VARCHAR(32) | Yes | Normalized phone number in international format |
-| `password_hash` | TEXT | Yes | Argon2id or bcrypt password hash; may be null for an externally provisioned identity if that flow is later added |
+| `password_hash` | TEXT | Yes | Argon2id password hash; null for customers and for others who have not set one |
 | `role` | VARCHAR(20) | No | `CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN` |
 | `staff_role` | VARCHAR(20) | Yes | `SUPPORT`, `OPERATIONS`, or `SUPER_ADMIN`; set exactly for `ADMIN` accounts |
-| `full_name` | TEXT | Yes | Shown to the other parties of an order as a first name |
+| `full_name` | VARCHAR(120) | Yes | Shown to the other parties of an order as a first name |
 | `totp_secret`, `totp_last_step` | TEXT, BIGINT | Yes | Encrypted authenticator secret, and the last code used |
+| `google_subject` | VARCHAR(255) | Yes | The Google account linked to this one |
 | `is_active` | BOOLEAN | No | Whether the identity may authenticate; default `TRUE` |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | No | Last update timestamp |
@@ -172,6 +181,7 @@ Stores login identities and role information.
 - At least one of `email` or `phone` must be present.
 - `role` must be one of the four supported roles.
 - An email is unique per role, not overall: a rider may also be a customer (`uq_users_email_role`).
+- A Google account is unique per role as well (`uq_users_google_role`).
 - Do not store plaintext passwords or access tokens.
 
 **Notes**
@@ -190,13 +200,18 @@ Stores restaurant-specific data, including the pickup location used by dispatch.
 | `address_text` | TEXT | No | Restaurant address |
 | `latitude` | DOUBLE PRECISION | No | Pickup latitude |
 | `longitude` | DOUBLE PRECISION | No | Pickup longitude |
-| `is_active` | BOOLEAN | No | Whether restaurant can receive orders |
+| `is_active` | BOOLEAN | No | Whether the restaurant can receive orders; true only while it is approved |
 | `is_accepting_orders` | BOOLEAN | No | False while the restaurant has paused orders; default `TRUE` |
 | `opens_at`, `closes_at` | TIME | Yes | City time; both null means always open, closing before opening means past midnight |
 | `preparation_minutes` | INTEGER | No | Usual cooking time, 1 to 180; default `20` |
 | `description` | TEXT | Yes | Shown on its page |
 | `cuisines` | VARCHAR[] | No | Up to five, from a fixed list; default empty |
 | `photo_id` | UUID | Yes | Its photo, in `photos` |
+| `approval_status` | VARCHAR(20) | No | Where the application stands (Document 11) |
+| `review_note` | TEXT | Yes | What staff told the applicant |
+| `submitted_at`, `reviewed_at` | TIMESTAMPTZ | No, Yes | When it was sent, and last reviewed |
+| `reviewed_by_user_id` | UUID | Yes | The staff member who reviewed it |
+| `licence_number`, `tax_number` | VARCHAR | Yes | Food licence and GST number |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | No | Last update timestamp |
 
@@ -206,7 +221,7 @@ Stores restaurant-specific data, including the pickup location used by dispatch.
 - Foreign key: `user_id -> users.id`.
 - `user_id` is unique, enforcing one restaurant profile per restaurant account.
 - Latitude must be between `-90` and `90`; longitude between `-180` and `180`.
-- The referenced user must have role `RESTAURANT`; enforce this in the service layer or with a carefully designed database trigger if database-level enforcement is required.
+- The referenced user must have role `RESTAURANT`; the service layer enforces this.
 
 ### 6.3 `riders`
 
@@ -218,8 +233,13 @@ Stores rider capacity and durable eligibility preferences. Live online state is 
 | `user_id` | UUID | No | Associated rider user's ID |
 | `capacity` | SMALLINT | No | Maximum simultaneous active assignments |
 | `active_order_count` | SMALLINT | No | Transactionally maintained active-assignment counter; default `0` |
-| `is_enabled` | BOOLEAN | No | Admin-controlled eligibility; default `TRUE` |
+| `is_enabled` | BOOLEAN | No | Staff-controlled eligibility; true only while the rider is approved |
 | `is_accepting_orders` | BOOLEAN | No | Rider's durable preference to receive offers; default `TRUE` |
+| `approval_status` | VARCHAR(20) | No | Where the application stands (Document 11) |
+| `review_note` | TEXT | Yes | What staff told the applicant |
+| `submitted_at`, `reviewed_at` | TIMESTAMPTZ | No, Yes | When it was sent, and last reviewed |
+| `reviewed_by_user_id` | UUID | Yes | The staff member who reviewed it |
+| `vehicle_type`, `vehicle_number`, `licence_number` | VARCHAR | Yes | The rider's vehicle and driving licence |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | No | Last update timestamp |
 
@@ -252,6 +272,7 @@ Stores the current catalogue and prices offered by a restaurant.
 | `food_type` | VARCHAR | Yes | `VEG`, `EGG`, or `NON_VEG`; null when the restaurant has not said |
 | `photo_id` | UUID | Yes | Its photo, in `photos` |
 | `price_minor` | BIGINT | No | Current unit price in minor currency units |
+| `option_groups` | JSONB | No | Sizes and add-ons with their prices; default empty |
 | `currency` | CHAR(3) | No | ISO 4217 currency code, initially `INR` |
 | `is_available` | BOOLEAN | No | Whether item can currently be ordered |
 | `created_at` | TIMESTAMPTZ | No | Creation timestamp |
@@ -264,7 +285,7 @@ Stores the current catalogue and prices offered by a restaurant.
 - `price_minor >= 0`.
 - Index `(restaurant_id, is_available)` for restaurant menu lookups.
 
-Menu item deletion should normally be implemented as `is_available = FALSE`, not physical deletion, so historical order references remain understandable.
+Deleting a menu item removes its row. Past orders stay readable, because `order_items` keeps its own copy of the name and price and `menu_item_id` becomes null.
 
 **`photos`** holds one cleaned WebP picture per row (`id`, `content`, `created_at`), at most 1280
 pixels on its longest side. A new photo gets a new ID, so browsers can cache each one for good. The
@@ -288,6 +309,7 @@ The authoritative record for the commercial order and its delivery destination s
 | `tax_minor` | BIGINT | No | GST on the food and the delivery fee |
 | `discount_minor` | BIGINT | No | What the coupon took off, before tax |
 | `coupon_id`, `coupon_code` | UUID, VARCHAR(20) | Yes | The coupon used |
+| `pickup_code`, `delivery_code` | VARCHAR(4) | Yes | Handover codes (Section 6.12a); null for evaluation orders |
 | `total_minor` | BIGINT | No | Final amount payable |
 | `delivery_address_text` | TEXT | No | Address snapshot for this order |
 | `delivery_latitude` | DOUBLE PRECISION | No | Delivery destination latitude snapshot |
@@ -300,7 +322,7 @@ The authoritative record for the commercial order and its delivery destination s
 | `delivered_at` | TIMESTAMPTZ | Yes | Delivery completion time |
 | `cancelled_at` | TIMESTAMPTZ | Yes | Cancellation time |
 | `cancelled_by` | VARCHAR(20) | Yes | `CUSTOMER`, `RESTAURANT`, `ADMIN`, or `SYSTEM` |
-| `cancelled_by_user_id` | UUID | Yes | User who initiated cancellation; null for a system-initiated cancellation if applicable |
+| `cancelled_by_user_id` | UUID | Yes | User who initiated cancellation; null when the system cancelled |
 | `cancellation_reason` | TEXT | Yes | Reason for cancellation |
 | `created_at` | TIMESTAMPTZ | No | Creation time |
 | `updated_at` | TIMESTAMPTZ | No | Last update time |
@@ -316,7 +338,7 @@ The authoritative record for the commercial order and its delivery destination s
 - Delivery coordinates must be valid latitude/longitude values.
 - Status and payment status must be values from their respective allowed sets.
 - `delivered_at` and `cancelled_at` cannot both be non-null.
-- The referenced customer must have role `CUSTOMER`; this role check belongs in the application service or a database trigger.
+- The referenced customer must have role `CUSTOMER`; the application checks this.
 
 **Important modelling rule**
 
@@ -334,9 +356,10 @@ Stores an immutable snapshot of what the customer ordered and the price used at 
 | `order_id` | UUID | No | Parent order |
 | `menu_item_id` | UUID | Yes | Original menu item; nullable if catalogue record is later removed |
 | `item_name` | VARCHAR(200) | No | Name snapshot |
-| `unit_price_minor` | BIGINT | No | Unit price snapshot |
+| `unit_price_minor` | BIGINT | No | Unit price snapshot, including the chosen options |
 | `quantity` | INTEGER | No | Number of units |
 | `subtotal_minor` | BIGINT | No | `unit_price_minor * quantity` |
+| `options` | JSONB | No | The sizes and add-ons chosen, with their prices then |
 | `created_at` | TIMESTAMPTZ | No | Creation time |
 
 **Keys and constraints**
@@ -414,10 +437,10 @@ Stores payment attempts. The order also contains a convenient current `payment_s
 - `amount_minor >= 0`.
 - Status must be in the allowed set.
 - Unique provider reference `(provider, provider_payment_id)` when the provider reference is non-null.
-- At most one payment attempt per order may be in `SUCCEEDED` or `REFUNDED` state in the initial design; enforce with a partial unique index on `order_id`.
+- At most one payment per order may be in `SUCCEEDED` or `REFUNDED` state; a partial unique index enforces it on `order_id`.
 - Index `(order_id, created_at DESC)`.
 
-The webhook contract in the brief supplies `order_id` and `amount` but does not require a provider payment ID. Therefore, webhook processing must locate the eligible pending payment record for the order, validate amount and currency, and transition that payment record. The provider adapter can be extended later if a stable payment reference is introduced.
+The webhook contract in the brief supplies `order_id` and `amount` but does not require a provider payment ID. Therefore, webhook processing must locate the eligible pending payment record for the order, validate the amount, and transition that payment record. The mock webhook has no currency field; Razorpay payments are checked for amount and currency.
 
 ### 6.9 `webhook_events`
 
@@ -438,7 +461,7 @@ Provides deduplication and an audit trail for payment-provider events.
 
 **Keys and constraints**
 
-- Primary key: `event_id` (provider namespace can be included in the key if multiple providers are used; for a single provider, the event ID is sufficient).
+- Primary key: `event_id` (for Razorpay it is `razorpay_` and a hash of the signed body).
 - Foreign key: `order_id -> orders.id`.
 - Processing status must be in the allowed set.
 - Index `(order_id, received_at DESC)`.
@@ -458,7 +481,7 @@ Represents the dispatch lifecycle for one READY order. It is useful for tracking
 | `id` | UUID | No | Primary key |
 | `order_id` | UUID | No | Dispatched order; unique |
 | `status` | VARCHAR(20) | No | `SEARCHING`, `OFFER_PENDING`, `ASSIGNED`, `EXHAUSTED`, or `CANCELLED` |
-| `search_radius_m` | INTEGER | No | Current candidate search radius in metres |
+| `search_radius_m` | INTEGER | No | Radius recorded for the search, in metres |
 | `search_round` | INTEGER | No | Current pass over nearby riders; default `1`, incremented when every eligible rider in range has been tried |
 | `attempt_count` | INTEGER | No | Number of offers attempted |
 | `next_attempt_at` | TIMESTAMPTZ | Yes | Earliest time for the next search/retry |
@@ -476,7 +499,7 @@ Represents the dispatch lifecycle for one READY order. It is useful for tracking
 - Status must be in the allowed set.
 - Index `(status, next_attempt_at)` for scheduler/worker recovery queries.
 
-A dispatch session is created when the order transitions to READY. It is not the order's customer-facing status. `ASSIGNED` means a rider has accepted and an active assignment has been committed. `EXHAUSTED` means no eligible candidate remains under the current search policy; it can be reactivated by a later retry/escalation policy if the order is still eligible.
+A dispatch session is created when the order transitions to READY. It is not the order's customer-facing status. `ASSIGNED` means a rider has accepted and an active assignment has been committed. `EXHAUSTED` means no eligible candidate remains under the current search policy; the search resumes 5 seconds later if the order is still waiting.
 
 ### 6.11 `dispatch_offers`
 
@@ -494,7 +517,7 @@ Stores every rider offer attempt, including accepted, rejected, expired, and can
 | `offered_at` | TIMESTAMPTZ | No | Offer creation time |
 | `expires_at` | TIMESTAMPTZ | No | Database-calculated deadline, normally 30 seconds after offer creation |
 | `responded_at` | TIMESTAMPTZ | Yes | Acceptance/rejection/expiry processing time |
-| `rejection_reason` | VARCHAR(100) | Yes | Optional safe reason, e.g. `RIDER_DECLINED` or `CAPACITY_REACHED` |
+| `rejection_reason` | VARCHAR(100) | Yes | Why the offer could not be accepted: `RIDER_UNAVAILABLE` or `CAPACITY_REACHED` |
 | `batched_with_order_id` | UUID | Yes | The order this one joins on one trip |
 | `is_surge` | BOOLEAN | No | Offered during a surge |
 
@@ -507,7 +530,7 @@ Stores every rider offer attempt, including accepted, rejected, expired, and can
 - `sequence_no > 0`, `search_round > 0`, `distance_m >= 0` when present, and `expires_at > offered_at`.
 - Status must be in the allowed set.
 - Partial unique index on `order_id` where `status = 'PENDING'`: at most one pending offer per order.
-- Index `(rider_id, status, offered_at DESC)` for the rider's pending-offer endpoint.
+- Partial index `(rider_id, offered_at DESC)` where `status = 'PENDING'` for the rider's pending-offer endpoint.
 - Index `(order_id, status)` for dispatch recovery and history.
 
 **API mapping**
@@ -581,7 +604,7 @@ Provides the transactional outbox for events that must be published to Redis/Cel
 | Column | Type | Nullable | Description |
 |---|---|---:|---|
 | `id` | UUID | No | Primary key and event identifier |
-| `aggregate_type` | VARCHAR(50) | No | E.g. `ORDER`, `PAYMENT`, `DISPATCH` |
+| `aggregate_type` | VARCHAR(50) | No | Always `order` |
 | `aggregate_id` | UUID | No | Related aggregate ID |
 | `event_type` | VARCHAR(100) | No | E.g. `ORDER_READY`, `PAYMENT_SUCCEEDED`, `RIDER_ASSIGNED` |
 | `payload` | JSONB | No | Versioned event payload |
@@ -612,9 +635,9 @@ Stores evidence-backed delay classification for operations. It is not the source
 | `order_id` | UUID | No | Assessed order |
 | `reason_code` | VARCHAR(40) | No | `RESTAURANT_DELAY`, `RIDER_UNAVAILABLE`, `RIDER_TIMEOUT`, `PICKUP_DELAY`, `DELIVERY_DELAY`, `PAYMENT_DELAY`, or `UNKNOWN` |
 | `evidence` | JSONB | No | References and measured facts supporting the classification |
-| `classifier_type` | VARCHAR(30) | No | `RULE_BASED`, `LLM_ASSISTED`, or `MANUAL` |
-| `confidence` | NUMERIC(4,3) | Yes | Optional confidence between `0` and `1`; not a substitute for evidence |
-| `created_by_user_id` | UUID | Yes | Operations user if manually initiated |
+| `classifier_type` | VARCHAR(30) | No | Always `RULE_BASED`; the schema also allows `LLM_ASSISTED` and `MANUAL` |
+| `confidence` | NUMERIC(4,3) | Yes | Not used; the confidence label is in `evidence` |
+| `created_by_user_id` | UUID | Yes | Staff member who asked |
 | `created_at` | TIMESTAMPTZ | No | Assessment time |
 
 **Keys and constraints**
@@ -625,26 +648,23 @@ Stores evidence-backed delay classification for operations. It is not the source
 - If `confidence` is present, it must be between `0` and `1`.
 - Index `(order_id, created_at DESC)` and `(reason_code, created_at DESC)`.
 
-AI-generated classifications must include evidence from actual order events, offer history, payment history, or location freshness. The LLM must not be the only source of truth for the classification.
+Fixed rules classify delays from real order events, offers, payments, and locations. The AI never decides the category.
 
 ---
 
 ## 7. Core constraints and indexes
 
-The following are the important database-level safeguards. Names are illustrative but should remain stable once created in migrations.
+The following are the important database-level safeguards. The migrations have the complete list.
 
 ### 7.1 Essential uniqueness constraints
 
 ```sql
--- One email per identity (case-insensitive), when supplied.
-CREATE UNIQUE INDEX uq_users_email_lower
-    ON users (LOWER(email))
+-- One account per email and role (case-insensitive).
+CREATE UNIQUE INDEX uq_users_email_role
+    ON users (lower(email), role)
     WHERE email IS NOT NULL;
 
--- One normalized phone per identity, when supplied.
-CREATE UNIQUE INDEX uq_users_phone
-    ON users (phone)
-    WHERE phone IS NOT NULL;
+-- One account per Google identity and role: uq_users_google_role.
 
 -- One restaurant profile and one rider profile per corresponding account.
 CREATE UNIQUE INDEX uq_restaurants_user_id ON restaurants (user_id);
@@ -732,7 +752,7 @@ Do not add indexes without a query or constraint that justifies them. Extra inde
 
 ### 7.3 Checks that must exist
 
-At minimum, migrations must enforce:
+The migrations enforce:
 
 - Valid user roles.
 - Valid order statuses and payment statuses.
@@ -757,15 +777,15 @@ Order creation, order item snapshots, initial payment state, idempotency respons
 ### 8.1 Transaction responsibilities
 
 1. Authenticate the customer before entering the business transaction.
-2. Validate that the restaurant is active.
-3. Load all requested menu items and verify that each belongs to that restaurant and is currently available.
-4. Calculate item subtotals, fees, tax, and total using integer minor units.
-5. Insert or claim the `(customer_id, idempotency_key)` record.
+2. Claim the `(customer_id, idempotency_key)` record; a repeated request gets the stored response.
+3. Validate that the restaurant is open and approved.
+4. Load all requested menu items and verify that each belongs to that restaurant and is currently available.
+5. Calculate item subtotals, fees, discount, tax, and total using integer minor units.
 6. Create the order in `PLACED` state with `payment_status = PENDING`.
 7. Insert immutable `order_items` snapshots.
-8. Create the initial pending payment record.
+8. Create the pending payment record.
 9. Insert an `ORDER_CREATED` row in `order_events`.
-10. Insert the appropriate outbox event if downstream work is required.
+10. Insert the `ORDER_CREATED` outbox event.
 11. Store the original response status/body on the idempotency record.
 12. Commit.
 
@@ -778,7 +798,7 @@ If any step fails, the transaction rolls back. There must not be an order withou
 - Same customer + same key + same request hash: replay the original response.
 - Same customer + same key + different request hash: return `409 IDEMPOTENCY_CONFLICT`.
 - Different customer + same key: treated as a different idempotency scope.
-- Missing idempotency key: reject with a validation error for the required order-creation contract.
+- Missing idempotency key: reject with `400 IDEMPOTENCY_KEY_REQUIRED`.
 
 ---
 
@@ -791,14 +811,16 @@ Every order status transition must lock the order row and verify the current sta
 | Current status | Requested status | Allowed | Primary actor |
 |---|---|---:|---|
 | `PLACED` | `ACCEPTED` | Yes, only after payment succeeds | Restaurant |
-| `PLACED` | `CANCELLED` | Yes, under cancellation policy | Customer / Admin |
+| `PLACED` | `CANCELLED` | Yes, under cancellation policy | Customer / Restaurant / Admin / System |
 | `ACCEPTED` | `READY` | Yes | Restaurant |
-| `ACCEPTED` | `CANCELLED` | Yes, under cancellation policy | Restaurant / Admin |
-| `READY` | `PICKED_UP` | Yes, only through assigned rider | Assigned rider |
-| `READY` | `CANCELLED` | Yes, before pickup under cancellation policy | Restaurant / Admin |
-| `PICKED_UP` | `DELIVERED` | Yes | Assigned rider |
+| `ACCEPTED` | `CANCELLED` | Yes, under cancellation policy | Restaurant / Admin / System |
+| `READY` | `PICKED_UP` | Yes, with an assigned rider | Restaurant with the rider's code; the assigned rider if the order has no codes |
+| `READY` | `CANCELLED` | Yes, before pickup under cancellation policy | Restaurant / Admin / System |
+| `PICKED_UP` | `DELIVERED` | Yes | Assigned rider, with the customer's code if the order has codes |
 | `DELIVERED` | Any | No | — |
 | `CANCELLED` | Any | No | — |
+
+Operations staff may also make any allowed change; it is recorded as an override.
 
 The transition table is a business rule and must be shared by the service implementation and tests. The database status check only prevents unknown values; it does not by itself enforce transition order.
 
@@ -834,16 +856,15 @@ Creating an offer should:
 4. Lock the candidate rider row, then verify the rider is enabled, accepting orders, and that `active_order_count + unexpired PENDING offers < capacity`.
 5. Insert a `PENDING` offer with `offered_at` and `expires_at` based on database time.
 6. Increment the dispatch session's attempt count and set it to `OFFER_PENDING`.
-7. Insert an offer-created event/outbox record if rider notification is asynchronous.
-8. Commit.
+7. Commit.
 
 The unique pending-offer index is a final safeguard against duplicate active offers for the same order.
 
 ### 10.2 Rider acceptance
 
-The accept operation is a correctness-critical transaction. Lock order rows before offer rows and rider rows; use the same lock ordering in related cancellation/completion paths to reduce deadlocks.
+The accept operation is a correctness-critical transaction. Lock order rows before offer rows and rider rows; the cancellation and completion paths use the same order.
 
-Recommended sequence:
+Sequence:
 
 1. Lock the order row (`SELECT ... FOR UPDATE`).
 2. Lock the dispatch session row, then the offer row (`SELECT ... FOR UPDATE`).
@@ -859,7 +880,7 @@ Recommended sequence:
 12. Insert order/assignment events and a `RIDER_ASSIGNED` outbox event.
 13. Commit.
 
-If any step after the conditional offer transition fails, the transaction must roll back, leaving the offer pending unless the service deliberately commits a valid rejection/expiry outcome in a separate controlled path. Do not commit `ACCEPTED` without an assignment.
+If the offer has expired, or the rider is unavailable or full, the transaction closes the offer, restarts the search, and commits that outcome. In every other failure it rolls back. `ACCEPTED` is never committed without an assignment.
 
 The partial unique assignment index protects against two active assignments for the same order even if an application defect bypasses an earlier check.
 
@@ -867,19 +888,7 @@ The partial unique assignment index protects against two active assignments for 
 
 The rider row must be locked before checking and incrementing `active_order_count`. Because all competing assignments for a rider must take the same row lock, two transactions cannot both consume the final capacity slot based on the same stale count.
 
-Illustrative conditional update:
-
-```sql
-UPDATE riders
-SET active_order_count = active_order_count + 1,
-    updated_at = clock_timestamp()
-WHERE id = :rider_id
-  AND is_enabled = TRUE
-  AND is_accepting_orders = TRUE
-  AND active_order_count < capacity;
-```
-
-The application must check that exactly one row was updated. The rider row should already be locked by the transaction. The assignment insert and counter increment must commit or roll back together.
+The counter is increased in the same transaction as the assignment insert, so they commit or roll back together. The check constraint `active_order_count <= capacity` is the last safeguard.
 
 ### 10.4 Capacity release
 
@@ -903,7 +912,7 @@ An offer-expiry worker and a rider acceptance request can arrive concurrently. T
 
 An acceptance must include a database-time expiry condition. An expiry worker must only change `PENDING` to `EXPIRED` when the deadline has passed. Exactly one transition may win. If acceptance wins before expiry, the expiry worker does nothing. If expiry wins, a late acceptance returns a conflict and cannot create an assignment.
 
-Use a periodic database sweeper as recovery in addition to scheduled delayed tasks. The persisted `expires_at` value is authoritative; queue scheduling is only a wake-up mechanism.
+A job that runs every second expires overdue offers. The persisted `expires_at` value is authoritative.
 
 ---
 
@@ -922,19 +931,19 @@ The payment webhook must not trust its JSON body until the signature is verified
 
 ### 11.2 Transaction
 
-1. Insert the provider `event_id` into `webhook_events`.
-2. If the event ID already exists, return the documented duplicate-event acknowledgement without repeating the payment transition.
-3. Lock the referenced order and eligible payment row.
-4. Verify event type, order ID, amount, currency, and payment eligibility.
+1. If the event ID is already known, return the documented duplicate-event acknowledgement without repeating the payment transition.
+2. Lock the referenced order.
+3. Insert the provider `event_id` into `webhook_events`.
+4. Compare the amount, then lock the payment row and check that it is still open.
 5. Set the payment to `SUCCEEDED` and update `orders.payment_status` to `SUCCEEDED`.
 6. Insert the `PAYMENT_SUCCEEDED` order event.
 7. Insert the corresponding outbox event.
 8. Mark the webhook event processed.
 9. Commit.
 
-If amount, currency, order state, or payment eligibility does not match, do not mark the order as paid. Record a safe failure/ignored outcome as appropriate and return the provider-facing response defined in the API contract.
+A wrong amount returns `422` and records nothing. An event for a payment that is already settled is recorded as `IGNORED`. Neither marks the order as paid.
 
-A valid payment success for an order already cancelled must not silently resurrect the order. It should be recorded as a payment outcome and routed to the refund/operations policy.
+A valid payment success for an order already cancelled must not silently resurrect the order. It should be recorded as a payment outcome and refunded by the worker.
 
 ---
 
@@ -946,15 +955,17 @@ Use PostgreSQL `READ COMMITTED` as the default isolation level, with explicit ro
 
 ### 12.2 Locking order
 
-For transactions that affect multiple business records, follow a consistent lock order where possible:
+For transactions that affect multiple business records, follow one lock order. `app/infrastructure/locks.py` raises an error if code breaks it:
 
 1. `orders` row.
-2. `dispatch_sessions` row, when involved.
-3. `dispatch_offers` or `rider_assignments` row.
-4. `riders` row.
-5. Related event/outbox inserts.
+2. `payments` row, when involved.
+3. `dispatch_sessions` row, when involved.
+4. `dispatch_offers` row, when involved.
+5. `rider_assignments` row, when involved.
+6. `riders` row.
+7. Related event/outbox inserts.
 
-Webhook processing locks the order before the payment row. Outbox claiming only locks outbox rows and should not then attempt to lock business rows.
+Outbox claiming only locks outbox rows and never locks business rows after them.
 
 A consistent order reduces deadlock risk. Deadlocks can still happen, so the application should recognize PostgreSQL deadlock/serialization errors and retry the whole transaction a small, bounded number of times when safe.
 
@@ -972,12 +983,12 @@ Critical guarantees must not rely solely on a prior `SELECT` followed by a later
 
 ## 13. Cancellation and assignment consistency
 
-Cancellation rules are not fully specified in the original brief. The initial policy is:
+Cancellation rules are not fully specified in the original brief. The policy is:
 
 - Customer may cancel while the order is `PLACED`.
 - Restaurant/admin may cancel an `ACCEPTED` or `READY` order before pickup under the documented business rules.
 - Normal cancellation is not allowed after `PICKED_UP`.
-- An administrative incident/refund workflow is required after pickup rather than changing the order to `CANCELLED` through the ordinary endpoint.
+- After pickup there is no cancellation; staff can only mark the order delivered.
 
 When an order is cancelled while an offer is pending:
 
@@ -985,7 +996,7 @@ When an order is cancelled while an offer is pending:
 2. Set order status to `CANCELLED`.
 3. Change the pending offer to `CANCELLED`.
 4. Set dispatch session to `CANCELLED`.
-5. Write the order event and outbox event.
+5. If the order was paid, set `refund_status` to `PENDING` and emit `REFUND_REQUIRED`. Write the order event and outbox event.
 6. Commit.
 
 When cancellation is allowed after an assignment has been accepted but before pickup:
@@ -994,21 +1005,21 @@ When cancellation is allowed after an assignment has been accepted but before pi
 2. Mark the assignment `CANCELLED`.
 3. Decrement rider `active_order_count` exactly once.
 4. Mark the order `CANCELLED` and dispatch session `CANCELLED`.
-5. Write audit/outbox events.
+5. Record the refund as above, and write the order and outbox events.
 6. Commit.
 
-The cancellation policy and the endpoint actor matrix will be finalized in `03-order-and-payment-lifecycle.md` and `06-api-contracts.md`.
+The full policy and the actor matrix are in `03-order-and-payment-lifecycle.md` and `06-api-contracts.md`.
 
 ---
 
 ## 14. Data retention and audit policy
 
-Initial recommendations:
+Rules:
 
 - Do not physically delete orders, order items, payments, assignments, offers, or order events during normal operations.
 - Retain idempotency records at least for the documented retry period; preferably retain them with their associated order lifecycle so an old retry cannot unexpectedly create a second order.
 - Retain webhook event IDs for at least as long as the provider can retry/replay events and the associated payment records are retained. For this assignment, retaining them with payment history is simplest.
-- Keep outbox rows long enough for operational diagnosis, then archive or clean published rows only under an explicit retention policy.
+- Published outbox rows are kept; nothing deletes them yet.
 - Keep audit/event metadata bounded and free of secrets.
 - Treat addresses, phone numbers, and delivery notes as personal data. Limit access and avoid copying them into logs or analytics events unnecessarily.
 
@@ -1028,7 +1039,9 @@ The following data is stored in Redis and does not require a permanent relationa
 | Celery broker keys | Queue transport and scheduled task metadata | Managed by Celery/Redis |
 | Realtime Pub/Sub channels | Ephemeral location/status event distribution | No durable replay; clients reconnect and receive a fresh snapshot |
 | Rate-limit keys | Request counters/windows | Short-lived TTL |
-| `auth:active:{user_id}` | Cached account-enabled flag for the GPS hot path | 30-second TTL; deleted when an account is disabled |
+| `auth:active:{user_id}:{session_id}` | The rider's ID, or `0` if pings are not allowed, for the GPS hot path | 30-second TTL, so disabling takes effect within 30 seconds |
+| `road:2:{path}`, `place:{question}` | Cached road routes and address searches | Expire by themselves |
+| `worker:heartbeat` | Shows that the worker and scheduler run | Short-lived TTL |
 
 ### 15.1 Location history
 
@@ -1042,9 +1055,9 @@ Redis data must be considered reconstructible or ephemeral. After Redis restarts
 
 ---
 
-## 16. Recommended SQL migration layout
+## 16. SQL migrations
 
-Use ordered, reversible Alembic migrations. A practical initial breakdown is:
+Alembic migrations, in order:
 
 | Migration | Contents |
 |---|---|
@@ -1056,36 +1069,25 @@ Use ordered, reversible Alembic migrations. A practical initial breakdown is:
 | `0006_dispatch` | `dispatch_sessions`, `dispatch_offers`, `rider_assignments` |
 | `0007_events_and_outbox` | `order_events`, `outbox_events` |
 | `0008_operations_support` | `delay_assessments` |
-| `0009_constraint_and_index_review` | Additional indexes/checks after integration tests and query review |
+| `0009_constraint_and_index_review` | Index for finding overdue offers |
 | `0010_accounts_and_approvals` | Sessions, one-time codes, saved addresses, audit log, staff levels, and approval of restaurants and riders (Document 11) |
 | `0011_storefront` | `photos`; cuisines, hours, description, and pausing for restaurants; sections and food types for dishes |
 | `0012_pricing` | `coupons`; `menu_items.option_groups` (sizes and add-ons) and `order_items.options` (those chosen, with their price then), both JSONB; the discount and coupon on orders |
 | `0013_waiting_orders` | Usual preparation time on restaurants; `ready_by` and `cancelled_by` on orders; index for unfinished orders |
+| `0014_google_sign_in` | The Google account linked to a user |
+| `0015_gateway_payments` | Razorpay's order, and the state of refunds, on payments |
+| `0016_handover_codes_and_messages` | Pickup and delivery codes on orders; `order_messages` |
+| `0017_batched_and_surge_offers` | `batched_with_order_id` and `is_surge` on offers |
 
 Migrations should include both upgrade and downgrade paths where downgrade is safe. Destructive downgrades must be clearly documented.
 
 ---
 
-## 17. ORM and repository boundaries
+## 17. Database access in the code
 
-The ORM can use SQLAlchemy 2.x. Repositories should expose domain-oriented methods rather than allowing API handlers to construct arbitrary cross-module queries.
-
-Suggested repository ownership:
-
-| Repository | Tables primarily owned |
-|---|---|
-| `UserRepository` | `users` |
-| `RestaurantRepository` | `restaurants`, `menu_items` |
-| `RiderRepository` | `riders` |
-| `OrderRepository` | `orders`, `order_items`, `idempotency_keys`, `order_events` |
-| `PaymentRepository` | `payments`, `webhook_events` |
-| `DispatchRepository` | `dispatch_sessions`, `dispatch_offers`, `rider_assignments` |
-| `OutboxRepository` | `outbox_events` |
-| `SupportRepository` | `delay_assessments` |
-
-Cross-module transactions may use a shared SQLAlchemy session/unit-of-work, but ownership of the state transition should remain in the module that owns the invariant. For example, dispatch owns assignment creation; order services own order status transitions; payment services own payment status transitions.
-
----
+The code uses SQLAlchemy 2 without a separate repository layer. Each module's service functions run their own queries
+inside `transaction()` or `run_in_transaction()`. A state is changed only by the module that owns it: dispatch creates
+assignments, orders changes order status, and payments changes payment status.
 
 ## 18. Reconciliation and integrity jobs
 
@@ -1097,7 +1099,7 @@ Background maintenance should detect data drift and incomplete work. These jobs 
 | Expired offer sweeper | `PENDING` offers where `expires_at <= database_now` | Transition to `EXPIRED` and schedule next candidate |
 | Dispatch recovery | READY orders with sessions that have no active assignment and no valid pending offer | Re-enqueue idempotent dispatch work |
 | Outbox recovery | Unpublished outbox rows whose publish lease expired | Reclaim and republish |
-| Stuck payment review | PENDING payments older than configured threshold | Alert or query provider adapter; do not infer success |
+| Stuck payment review | PENDING payments older than configured threshold | Ask Razorpay about its open payments; never infer success. Unpaid orders are cancelled after 15 minutes |
 | Orphan/invariant check | Missing session for READY order, active assignment on non-eligible order, etc. | Alert and investigate |
 
 ---
@@ -1159,63 +1161,13 @@ The following decisions are adopted for version 1.0:
 | IDs | UUID | Opaque identifiers and straightforward API serialization |
 | Money | Integer minor units | Avoid floating-point rounding |
 | User model | Single `users` table plus role-specific restaurant/rider profiles | Simple RBAC and identity management |
-| Customer profile | No separate table initially | Customer-specific fields are not required by the brief |
+| Customer profile | No separate table initially | Saved addresses have their own table |
 | Location history | Redis latest-location only | The requirement needs fresh coordinates, not a full GPS history |
 | Dispatch state | Dedicated `dispatch_sessions` and `dispatch_offers` | Clear lifecycle and retry/recovery visibility |
 | Assignment history | Dedicated `rider_assignments` | Preserve history and enforce one active assignment |
 | Capacity | Transactional counter plus assignment rows | Fast filtering with row-lock enforcement and reconciliation |
-| Payment model | Multiple attempts, at most one successful outcome per order | Supports failures while preventing duplicate success |
+| Payment model | One row per order, at most one successful outcome | Trying again reuses it, so nobody pays twice |
 | Events | Append-only order events and transactional outbox | Auditability and reliable asynchronous work |
 | Status types | `VARCHAR` + `CHECK` | Easier controlled evolution through migrations |
-
-## 21. Implementation checklist
-
-### Schema
-
-- [ ] Create Alembic configuration and PostgreSQL connection management.
-- [ ] Implement identity and role tables.
-- [ ] Implement restaurant, rider, and menu tables.
-- [ ] Implement orders and immutable order item snapshots.
-- [ ] Implement idempotency records and unique scope.
-- [ ] Implement payment attempts and webhook event deduplication.
-- [ ] Implement dispatch sessions and offer history.
-- [ ] Implement rider assignments and partial active-assignment uniqueness.
-- [ ] Implement order events and transactional outbox.
-- [ ] Implement delay assessment storage.
-- [ ] Add all documented checks, foreign keys, partial indexes, and query indexes.
-
-### Transaction services
-
-- [ ] Implement atomic order creation with idempotency replay.
-- [ ] Implement guarded order status transition.
-- [ ] Implement payment webhook transaction.
-- [ ] Implement offer creation transaction.
-- [ ] Implement atomic rider acceptance and capacity increment.
-- [ ] Implement assignment completion/cancellation and capacity release.
-- [ ] Implement outbox claim/publish/acknowledgement.
-
-### Validation
-
-- [ ] Run migration upgrade from an empty database.
-- [ ] Run migration downgrade where safe.
-- [ ] Run repository and transaction integration tests against PostgreSQL.
-- [ ] Run concurrency tests with multiple database sessions.
-- [ ] Verify query plans for dispatch, pending offers, customer orders, and outbox polling.
-- [ ] Verify rider capacity reconciliation.
-
----
-
-## 22. Completion criteria
-
-The database design is ready for implementation when:
-
-- Every core entity and relationship is represented in migrations.
-- The database enforces one pending offer per order and one active assignment per order.
-- Rider capacity is protected by row locking, a conditional update, and a counter constraint.
-- Idempotency keys are uniquely scoped to customers and bind to a request hash.
-- Payment event IDs are unique and payment success is separate from order acceptance.
-- Important state changes and their outbox records commit atomically.
-- Historical offers, assignments, and order events remain available for audit and support.
-- PostgreSQL integration and concurrency tests demonstrate the required invariants.
 
 **End of document — TML-DATA-002**

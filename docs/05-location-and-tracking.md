@@ -46,13 +46,13 @@ The central rules are:
 | Status and ETA update in real time | Outbox-backed order events, rider location Pub/Sub events, ETA service |
 | One deployable is acceptable | Location, ETA and tracking remain modules in the same codebase; API instances can scale horizontally |
 
-This document defines the internal location and tracking behaviour. The final field-by-field public request/response schemas and OpenAPI examples will be consolidated in `06-api-contracts.md`.
+This document defines the internal location and tracking behaviour. The public request and response schemas are in `06-api-contracts.md`.
 
 ## 3. Design principles
 
 1. **Keep the GPS hot path short.** Authenticate, validate, atomically update Redis, publish an ephemeral event, and return.
 2. **Do not persist every ping to PostgreSQL.** The mandatory scope requires current position and nearby search, not a durable five-second location history.
-3. **Use server receipt time for freshness.** Client timestamps may be retained for diagnostics but cannot make an old location appear fresh.
+3. **Use server receipt time for freshness.** Client timestamps are validated but not stored, so they cannot make an old location appear fresh.
 4. **Update related Redis structures atomically.** GEO position, last-seen score, and location metadata must not contradict each other after a successful request.
 5. **Treat location as a candidate signal.** A location result cannot authorize a rider assignment or override PostgreSQL capacity checks.
 6. **Keep online, eligible, and available separate.** Fresh GPS means online; account state, rider preference, and capacity determine whether dispatch can offer work.
@@ -168,7 +168,7 @@ The initial deployment operates in one city. The following names align with the 
 | `riders:geo:city` | GEO sorted set | Member = rider UUID; score/coordinate managed by Redis GEO | Current searchable rider positions |
 | `riders:last_seen` | Sorted set | Member = rider UUID; score = server-received epoch milliseconds | Fast stale-rider discovery and freshness checks |
 | `rider:location:{rider_id}` | Hash | `lat`, `lng`, `received_at_ms`, optional GPS metadata, optional sequence | Latest location snapshot for tracking and diagnostics |
-| `auth:active:{user_id}` | String, 30-second TTL | The rider's profile ID, or `0` if the account or rider is disabled | Lets a ping check identity and eligibility without a PostgreSQL read on a cache hit |
+| `auth:active:{user_id}:{session_id}` | String, 30-second TTL | The rider's profile ID, or `0` if the account or rider is disabled or the session has ended | Lets a ping check identity and eligibility without a PostgreSQL read on a cache hit |
 | `tracking:rider:{rider_id}` | Pub/Sub channel | Location and stale-location events | Fan-out of one rider's location to authorized tracking connections |
 | `tracking:order:{order_id}` | Pub/Sub channel | Status and assignment events | Fan-out of order lifecycle changes to order subscribers |
 
@@ -225,7 +225,7 @@ The hash is a latest-value snapshot, not a history list. Each accepted ping over
 
 ### 6.5 Redis atomicity and clustering note
 
-The GEO index, last-seen sorted set, and latest-location metadata should be changed atomically. A Lua script is the preferred v1 implementation because it can:
+The GEO index, last-seen sorted set, and latest-location metadata are changed atomically. One Lua script does this:
 
 1. obtain the Redis server time;
 2. reject a stale/out-of-order client sequence when sequence checking is enabled;
@@ -260,7 +260,7 @@ Minimum compatible request:
 }
 ```
 
-The implementation may support optional metadata:
+Optional metadata is also accepted:
 
 ```json
 {
@@ -278,13 +278,13 @@ Optional properties must not be required by the evaluator. The backend must acce
 
 | Field | Required | Validation | Use |
 |---|---:|---|---|
-| `lat` | Yes | Finite number in `[-90, 90]` | Latitude |
+| `lat` | Yes | Finite number in `[-85.05112878, 85.05112878]`, the limit of Redis GEO | Latitude |
 | `lng` | Yes | Finite number in `[-180, 180]` | Longitude |
-| `accuracy_m` | No | Finite positive number within configured maximum | Diagnostic quality indicator |
+| `accuracy_m` | No | Finite positive number; above 250 m the position is marked low accuracy | Diagnostic quality indicator |
 | `heading_deg` | No | Finite number in `[0, 360)` | Direction metadata |
-| `speed_mps` | No | Finite non-negative number within a generous physical sanity bound | Diagnostic/optional ETA input |
+| `speed_mps` | No | Finite number in `[0, 100]` | Diagnostic only |
 | `sequence` | No | Non-negative integer; monotonically increasing per rider when supplied | Reject delayed/out-of-order app reports |
-| `client_recorded_at` | No | Valid timestamp | Diagnostics only; never used as online freshness time |
+| `client_recorded_at` | No | Valid timestamp | Validated, then ignored |
 
 Reject `NaN`, positive/negative infinity, non-numeric values, missing coordinates, and out-of-range coordinates. Do not silently swap latitude and longitude.
 
@@ -298,7 +298,7 @@ The backend should avoid rejecting a rider solely because GPS accuracy is imperf
 - Disabled/deactivated accounts must not continue to publish usable location updates.
 - Admin impersonation, if ever implemented, must be an explicit audited operation; it is not part of the v1 rider endpoint.
 
-A JWT is identity evidence, not a substitute for checking current account eligibility. The ping path reads the enabled flag from `auth:active:{user_id}` in Redis and falls back to PostgreSQL only on a cache miss, at most once per rider every 30 seconds. A disabled rider can therefore keep pinging for up to 30 seconds. Code that disables an account should delete the key to make it immediate; v1 has no such endpoint.
+A JWT is identity evidence, not a substitute for checking current account eligibility. The ping path reads the enabled flag from `auth:active:{user_id}:{session_id}` in Redis and falls back to PostgreSQL only on a cache miss, at most once per rider every 30 seconds. A rider can therefore keep pinging for up to 30 seconds after staff suspend them. New offers stop at once, because dispatch checks PostgreSQL.
 
 ### 7.4 Location request processing
 
@@ -325,7 +325,7 @@ The request must not call the dispatch worker, perform a broad database query, c
 
 ### 7.5 Response
 
-Illustrative success response (the final field-level contract is consolidated in Document 06):
+Success response (Document 06 has the contract):
 
 ```json
 {
@@ -359,9 +359,9 @@ A repeated request with the same sequence should not move the rider's location b
 
 ### 8.4 Invalid GPS jumps
 
-The v1 backend should validate coordinate ranges and metadata sanity. It may also apply a configurable implausible-jump check based on the previous point and elapsed time. Such a check must not blindly reject legitimate travel or GPS corrections. If implemented, a suspicious point can be stored as low confidence or rejected with a clear validation reason; it must not silently corrupt the dispatch GEO index.
+The backend validates coordinate ranges and metadata. There is no implausible-jump check.
 
-The baseline implementation should begin with deterministic range validation and optional sequence handling. Advanced GPS map-matching is out of scope.
+It has deterministic range validation and optional sequence handling. Advanced GPS map-matching is out of scope.
 
 ## 9. Rider online/offline lifecycle
 
@@ -377,7 +377,7 @@ The rider is online for dispatch when the age of their last-seen score is at mos
 
 ### 9.2 Offline sweeper
 
-A periodic maintenance task finds riders whose last-seen score is older than the 60-second cutoff. A starting sweep interval can be five seconds; it is configurable and should be measured under load.
+A periodic maintenance task finds riders whose last-seen score is older than the 60-second cutoff. It runs every five seconds by default.
 
 The sweeper must remove stale riders from the GEO index safely. The removal operation must re-check the last-seen score atomically before deleting the GEO member. Otherwise, a race is possible:
 
@@ -385,15 +385,15 @@ The sweeper must remove stale riders from the GEO index safely. The removal oper
 2. Rider sends a fresh ping, updating GEO and last-seen.
 3. Sweeper deletes the GEO member using its earlier stale result.
 
-Use a Lua script or equivalent atomic conditional operation: delete the GEO member and last-seen member only if the currently stored last-seen score is still at or before the cutoff. A fresh ping that wins first must remain searchable.
+A Lua script prevents this: it deletes the GEO member and last-seen member only if the currently stored last-seen score is still older than the cutoff. A fresh ping that wins first must remain searchable.
 
 ### 9.3 Candidate filter is the correctness guard
 
-The sweeper is cleanup, not the only enforcement of the 60-second rule. Dispatch candidate selection must independently verify that each candidate has a last-seen score newer than the cutoff. Therefore, even if the sweeper is delayed, an offline rider cannot receive a new offer.
+The sweeper is cleanup, not the only enforcement of the 60-second rule. Dispatch candidate selection must independently verify that each candidate has a last-seen score no older than 60 seconds. Therefore, even if the sweeper is delayed, an offline rider cannot receive a new offer.
 
 ### 9.4 Offline tracking notification
 
-When the sweeper transitions a rider from fresh to stale, it may publish one `location_stale` event on `tracking:rider:{rider_id}`. The event lets active customer tracking sessions stop presenting the marker as live.
+When the sweeper transitions a rider from fresh to stale, it publishes one `location_stale` event on `tracking:rider:{rider_id}`. The event lets active customer tracking sessions stop presenting the marker as live.
 
 Avoid publishing the same stale transition repeatedly. The sweeper should publish only when it successfully removes a currently stale member or otherwise records a one-time stale transition.
 
@@ -492,31 +492,23 @@ Do not authorize solely because the order ID is hard to guess. UUIDs are identif
 
 ### 11.4 Browser authentication consideration
 
-The browser's native `EventSource` API does not generally allow an arbitrary `Authorization` header. Do not solve this by putting a long-lived JWT in the URL query string, where it may leak into logs, browser history, analytics, or proxy records.
-
-Supported client choices are:
-
-- use a secure, HttpOnly, same-site session cookie for browser SSE; or
-- use `fetch()` with an Authorization header and parse the streaming response.
-
-The endpoint's authentication contract remains consistent with the application's security design. The API implementation and README should document the selected client approach.
+The browser's native `EventSource` cannot send an `Authorization` header. The web app uses `fetch()` with that header and reads the response as a stream. For `EventSource`, `?token=` is accepted for evaluation tokens only, never for a real session's token, because addresses end up in logs and browser history.
 
 ### 11.5 Response headers
 
-The SSE response should include:
+The SSE response includes:
 
 ```http
 Content-Type: text/event-stream
 Cache-Control: no-cache, no-transform
-Connection: keep-alive
 X-Accel-Buffering: no
 ```
 
-Reverse proxies must not buffer the stream. Compression should be configured so it does not delay small events. CORS must use an explicit trusted-origin policy when credentials are involved.
+Reverse proxies must not buffer the stream. Compression should be configured so it does not delay small events. The API sends no CORS headers, because the web app is served from the same origin.
 
 ## 12. SSE event contract
 
-Document 06 will define the formal API schema. The following event names and payload examples establish the v1 design.
+Document 06 has the API contract. These are the events:
 
 ### 12.1 `snapshot`
 
@@ -529,15 +521,18 @@ data: {
   "status": "PICKED_UP",
   "assignment": {
     "rider_id": "rider_101",
-    "status": "PICKED_UP"
+    "status": "PICKED_UP",
+    "assigned_at": "2026-12-21T14:40:00Z"
   },
   "rider_location": {
+    "rider_id": "rider_101",
     "lat": 17.3850,
     "lng": 78.4867,
     "observed_at": "2026-12-21T14:48:00Z",
     "is_stale": false
   },
   "eta": {
+    "order_id": "order_101",
     "seconds": 452,
     "minutes": 8,
     "target": "DELIVERY",
@@ -590,7 +585,7 @@ Status events must be published only after the corresponding PostgreSQL transact
 
 ### 12.4 `assignment`
 
-Communicates that a rider was assigned or that the tracking assignment was released/replaced under an authorized workflow.
+Communicates that a rider was assigned.
 
 ```text
 event: assignment
@@ -650,7 +645,7 @@ A starting heartbeat interval is 15 seconds. It is a transport keep-alive, not a
 
 ### 12.8 Event IDs and replay expectations
 
-SSE may include an event `id` for diagnostics and client-side deduplication. However, Redis Pub/Sub does not provide a durable replay log. `Last-Event-ID` must not be represented as a guarantee that every missed location or status event can be replayed.
+Events have no `id`, and `Last-Event-ID` is ignored, because Redis Pub/Sub keeps no replay log.
 
 On any reconnect, the server sends a fresh authorized snapshot and then live events. The system guarantees recovery of the latest state, not delivery of every intermediate GPS ping.
 
@@ -677,7 +672,7 @@ For an existing assignment, a tracking connection subscribes to:
 1. `tracking:order:{order_id}`;
 2. `tracking:rider:{rider_id}` for the currently assigned rider.
 
-If no rider is assigned yet, subscribe only to the order channel. When an `assignment` event arrives, the gateway subscribes to the new rider channel. If an assignment is released, it removes the old rider-channel subscription.
+If no rider is assigned yet, subscribe only to the order channel. When an `assignment` event arrives, the gateway subscribes to the new rider channel. All subscriptions end when the stream closes.
 
 ### 13.3 Subscribe-before-snapshot ordering
 
@@ -706,9 +701,7 @@ Do not open an independent Redis Pub/Sub TCP connection for every SSE client if 
 - releases Redis channel subscriptions when no local client needs them;
 - reconnects to Redis and re-establishes required subscriptions after a connection loss.
 
-A simpler per-connection implementation may be acceptable for the first local prototype, but the interface should allow a shared manager so connection scaling does not require a redesign.
-
-**v1 implementation:** the shared manager is `app/modules/tracking/hub.py`, with one Pub/Sub connection per API process. After that connection is lost, it resubscribes and tells every open stream to send a new `snapshot`.
+The shared manager is `app/modules/tracking/hub.py`, with one Pub/Sub connection per API process. After that connection is lost, it resubscribes and tells every open stream to send a new `snapshot`.
 
 ### 13.5 Multi-instance behaviour
 
@@ -743,10 +736,10 @@ On reconnect:
 
 1. Authenticate the caller again.
 2. Reauthorize access to the order.
-3. Re-read the order and current assignment from PostgreSQL.
-4. Read current location metadata from Redis, if available.
-5. Recalculate ETA only if the location is fresh and the order is in a trackable state.
-6. Subscribe to the relevant channels.
+3. Subscribe to the relevant channels.
+4. Read the order and current assignment from PostgreSQL.
+5. Read current location metadata from Redis, if available.
+6. Calculate the ETA only if the location is fresh and the order is in a trackable state.
 7. Send a new snapshot.
 
 A disconnected customer does not cause rider location ingestion to stop. Location writes continue independently of the number of SSE subscribers.
@@ -755,7 +748,7 @@ A disconnected customer does not cause rider location ingestion to stop. Locatio
 
 If an API process loses its Redis Pub/Sub connection:
 
-- the subscriber manager attempts bounded reconnects;
+- the subscriber manager reconnects every second until it succeeds;
 - it restores required subscriptions after reconnect;
 - clients receive a fresh snapshot after recovery; and/or
 - the server closes the stream so the client reconnects if it cannot safely restore the stream.
@@ -766,15 +759,15 @@ Order events are delivered at least once and can arrive late, so a stream only f
 
 ### 14.4 Terminal order states
 
-When the order reaches `DELIVERED` or `CANCELLED`, send the final status event and a final tracking snapshot if useful, then close the SSE stream after the terminal event has been flushed. This prevents completed orders from retaining unnecessary long-lived connections.
+When the order reaches `DELIVERED` or `CANCELLED`, send the final status event and then close the SSE stream after the terminal event has been flushed. This prevents completed orders from retaining unnecessary long-lived connections.
 
 ## 15. ETA design
 
 ### 15.1 Purpose and limitations
 
-The ETA service provides a useful estimate based on the information available to the backend. The v1 implementation does not have road-network, traffic, turn, or route-closure information. It must therefore label its output as approximate.
+The ETA service provides a useful estimate based on the information available to the backend. The v1 implementation does not use roads, traffic, or closures. It must therefore label its output as approximate.
 
-A future routing provider can be hidden behind an `ETAProvider` or `RouteEstimator` interface without changing the SSE event structure.
+Road routes are used only for drawing the map (Section 20a).
 
 ### 15.2 Required coordinates
 
@@ -871,7 +864,7 @@ The restaurant leg and pickup handling buffer are no longer included.
 - Do not return negative ETA values.
 - Include `calculated_at`, `phase`, `target`, and `is_approximate=true` in the event.
 
-Initial configuration can include:
+The limits are:
 
 ```env
 ETA_MIN_MINUTES=1
@@ -884,10 +877,10 @@ These are guardrails for the estimate, not service-level guarantees.
 
 The calculation is a few arithmetic operations, so ETA is recalculated and sent with every accepted ping. Customers see it move, and a short test observes it change.
 
-Recommended v1 policy:
+The rules:
 
 - process the latest location event;
-- recalculate ETA on every accepted ping; `ETA_MIN_RECALC_INTERVAL_SECONDS` (default `0`) can throttle this under load;
+- recalculate ETA on every accepted ping, except low-accuracy ones; `ETA_MIN_RECALC_INTERVAL_SECONDS` (default `0`) can throttle this under load;
 - recalculate immediately on assignment, pickup, or other relevant order-state changes;
 - emit an `eta` event after each recalculation, carrying both `seconds` (unrounded estimate) and `minutes` (rounded up for display);
 - always send the current ETA in a new snapshot.
@@ -937,7 +930,7 @@ At sustained high rates, test Redis CPU and network capacity before increasing A
 
 ### 16.5 Backpressure and failure behaviour
 
-- Set bounded request body sizes and connection limits.
+- Live streams are limited to `SSE_MAX_CONNECTIONS_PER_PROCESS` (1000) per process.
 - Use connection and command timeouts for Redis.
 - Return a retryable error if a location write cannot be committed to Redis.
 - Do not queue an unbounded backlog of old GPS pings; old locations lose value quickly.
@@ -948,7 +941,7 @@ At sustained high rates, test Redis CPU and network capacity before increasing A
 
 The normal rider rate is one ping every five seconds. Rate limits must tolerate normal jitter and retries. A very restrictive generic API limit could incorrectly reject legitimate GPS reports.
 
-Use rider-scoped protection against abusive bursts, with a configurable short-window threshold materially above the normal five-second rate. Record dropped/throttled pings and ensure a throttled ping does not refresh last-seen. Exact thresholds should be set from simulator tests.
+Each rider may send 120 pings a minute (`RATE_LIMIT_LOCATION_PER_MINUTE`), ten times the normal rate. More get `429` and do not refresh last-seen.
 
 ## 17. Failure handling
 
@@ -980,17 +973,17 @@ Use rider-scoped protection against abusive bursts, with a configurable short-wi
 
 ### 18.2 Location privacy
 
-Precise rider coordinates are sensitive operational data. Expose them only to authorized participants of an active/trackable order. Do not provide a general endpoint that returns all riders or arbitrary rider coordinates.
+Precise rider coordinates are sensitive operational data. Expose them only to authorized participants of an active/trackable order. Only staff can see all online riders, on the operations screen.
 
 Do not log raw coordinates by default. Structured logs should use rider/order IDs, event outcome, freshness age and processing latency. If coordinates are needed during a limited debugging session, use explicit access controls and short retention.
 
 ### 18.3 Transport and infrastructure
 
 - Use HTTPS/TLS outside local development.
-- Keep Redis private and authenticated; do not expose its port publicly.
+- Keep Redis private: its port is not published.
 - Restrict database and Redis network access to application containers.
-- Apply explicit CORS origins.
-- Avoid JWTs in query strings.
+- No CORS headers are sent (Section 11.5).
+- Avoid JWTs in query strings; only evaluation tokens are accepted there.
 - Encode SSE data as JSON; never concatenate untrusted text directly into SSE control fields.
 - Close or reauthorize long-lived SSE streams when the access token expires or the user's authorization is revoked, according to the session policy.
 
@@ -1004,57 +997,30 @@ If future product requirements need historical routes, define a separate consent
 
 ### 19.1 Structured logs
 
-Recommended event names:
-
-- `rider.location.accepted`
-- `rider.location.rejected`
-- `rider.location.stale_sequence`
-- `rider.offline.detected`
-- `rider.online.restored`
-- `tracking.sse.connected`
-- `tracking.sse.disconnected`
-- `tracking.sse.reconnected`
-- `tracking.pubsub.reconnected`
-- `tracking.snapshot.sent`
-- `tracking.eta.calculated`
-- `tracking.eta.skipped_stale_location`
-
-Useful fields include `rider_id`, `order_id` when applicable, `received_at_ms`, `location_age_seconds`, `processing_ms`, `reason_code`, `connection_id` (non-secret), and API instance ID. Do not include JWTs or raw secrets.
+- `rider.offline_detected`: how many riders went offline
+- `rider.location_failed`: a ping could not be stored
+- `tracking.pubsub_disconnected`, `tracking.pubsub_failed`: the live-update connection was lost
+- `tracking.stream_failed`: a customer's stream broke
+- `routing.unavailable`, `places.unavailable`: a map server did not answer
 
 ### 19.2 Metrics
 
 | Metric | Type | Purpose |
 |---|---|---|
 | `rider_location_updates_total` | Counter | Accepted location pings |
-| `rider_location_rejections_total` | Counter | Invalid, unauthorized, stale-sequence or throttled pings by reason |
+| `rider_location_rejections_total` | Counter | Pings not stored, by reason: `forbidden`, `stale_sequence`, `unavailable` |
 | `rider_location_write_duration_seconds` | Histogram | Location endpoint/Redis write latency |
-| `rider_location_active_index_size` | Gauge | Riders currently indexed in GEO |
-| `riders_offline_total` | Counter | Offline transitions detected |
 | `riders_online_current` | Gauge | Freshly indexed riders |
-| `rider_location_stale_age_seconds` | Histogram/Gauge | Age of location data observed by consumers |
 | `tracking_sse_connections_active` | Gauge | Current SSE connections |
-| `tracking_sse_connections_total` | Counter | Total SSE connection attempts |
 | `tracking_sse_disconnects_total` | Counter | Disconnects by reason |
 | `tracking_pubsub_reconnects_total` | Counter | Pub/Sub recovery events |
-| `tracking_events_published_total` | Counter | Location/status/ETA event publication |
 | `tracking_events_dropped_total` | Counter | Events dropped due to bounded backpressure |
-| `tracking_snapshot_duration_seconds` | Histogram | Snapshot construction time |
-| `tracking_eta_calculations_total` | Counter | ETA calculations and outcome |
-| `tracking_eta_calculation_duration_seconds` | Histogram | ETA computation duration |
 
 Avoid high-cardinality metric labels such as rider ID, order ID, connection ID, or raw error message. Those belong in structured logs/traces.
 
-### 19.3 Alerts and operational thresholds
+### 19.3 Alerts
 
-Alert thresholds should be tuned after baseline load tests. Important conditions include:
-
-- Redis location-write latency or error rate exceeds an agreed threshold;
-- location index size unexpectedly collapses;
-- offline rider count rises sharply;
-- active SSE connections approach configured process limits;
-- Pub/Sub reconnects or event drops increase;
-- snapshot latency becomes excessive;
-- the outbox backlog delays order-status events.
+No alerts are configured. Document 07, Section 19 lists what to watch.
 
 ## 20. Testing strategy
 
@@ -1094,7 +1060,7 @@ Use a controllable clock or Redis test setup for threshold tests. Avoid tests th
 Run the FastAPI application with real PostgreSQL and Redis test instances. Verify:
 
 - the customer can subscribe to their own order;
-- an unrelated customer receives 403/404 according to the API policy;
+- an unrelated customer receives 403;
 - the initial snapshot contains current order and assignment state;
 - a location event reaches the correct subscriber;
 - another rider's location is not leaked;
@@ -1119,42 +1085,31 @@ Run the FastAPI application with real PostgreSQL and Redis test instances. Verif
 
 ### 20.5 Load tests
 
-Use the simulator and a dedicated location load test. Test at least:
-
-| Scenario | Target |
-|---|---|
-| 100 riders, 5-second pings | Approximately 20 location writes/sec |
-| 1,000 riders, 5-second pings | Approximately 200 location writes/sec |
-| 10,000 simulated riders, 5-second pings | Approximately 2,000 location writes/sec, subject to available test infrastructure |
-| 100 simultaneous SSE clients | Verify fan-out and connection cleanup |
-| Reconnect burst | Many clients reconnect and receive snapshots without unbounded queueing |
-| Redis restart | Fresh pings restore online index; stale pre-restart locations are not trusted |
-
-Record p50/p95/p99 write latency, Redis CPU/network, API CPU/memory, event fan-out latency, active SSE connections, dropped events and recovery time. Do not claim a throughput target as achieved until the benchmark is run and reported.
+`scripts/simulator.py` runs 100 riders with pings every five seconds, together with orders and live streams. Its results are in the README. Larger numbers have not been measured.
 
 ## 20a. Maps and arrival times
 
 - **Routes:** routes follow roads, unless `ROUTING_URL` is `off`. Answers are kept in Redis for a day, and positions are rounded to 11 metres so that nearby requests share one. If the server fails it is left alone for 30 seconds, and routes are straight lines meanwhile.
-- **Asking rarely:** the page shortens the route itself as the rider moves. It asks for a new one only when the order's status changes or the rider is more than 80 metres off the route.
+- **Asking rarely:** the page shortens the route itself as the rider moves. It asks for a new one only when the order's status changes or the rider is more than 80 metres off the route, or every two minutes while it only has a straight line.
 - **Privacy:** the routing server receives positions, never names or order IDs. Restaurants cannot request a route, because it ends at the customer's door.
 - **Restaurants get a timer, not a map:** `/api/restaurants/{id}/arrivals` estimates each rider's arrival. If the rider has a nearer pickup first, that detour and its handling time are included.
 - **Turns:** the route lists each place where the rider has something to do, as an index into its points. Going straight on and changes of road name are left out. The rider's page measures the distance to each turn itself, with every GPS fix, and never waits for the server.
 - **Doubling back:** a route may use the same street twice. The page remembers how far the rider has come, so that it does not jump to the later part.
-- **Address search:** `/api/places` and `/api/places/at` ask a Photon server (`GEOCODING_URL`). A search is sent with the person's position rounded to 11 km. Answers are kept for a day under a hash, so neither the words nor the place can be read from Redis. If the server fails it is left alone for 15 seconds, and people choose an area or move the map.
+- **Address search:** `/api/places` and `/api/places/at` ask a Photon server (`GEOCODING_URL`). A search is sent with the person's position rounded to 11 km; looking up the address at a pin sends that point, rounded to 11 metres. Answers are kept for a day under a hash, so neither the words nor the place can be read from Redis. If the server fails it is left alone for 15 seconds, and people choose an area or move the map.
 - **The pin decides:** the address text is for people to read. Distance, fees, and routes use the pin.
 - The ETA still uses straight-line distance (Section 15), so that it never depends on another service.
 
 ## 21. Configuration
 
-Initial configuration set:
+Settings and defaults:
 
 ```env
 # Rider location
-RIDER_LOCATION_PING_INTERVAL_SECONDS=5
 RIDER_OFFLINE_SECONDS=60
 RIDER_LOCATION_METADATA_TTL_SECONDS=300
 RIDER_LOCATION_SWEEP_INTERVAL_SECONDS=5
 RIDER_LOCATION_MAX_ACCURACY_METERS=250
+RATE_LIMIT_LOCATION_PER_MINUTE=120
 
 # ETA approximation
 ETA_DEFAULT_SPEED_KMPH=20
@@ -1167,112 +1122,41 @@ ETA_MIN_RECALC_INTERVAL_SECONDS=0
 # SSE
 SSE_HEARTBEAT_INTERVAL_SECONDS=15
 SSE_CLIENT_BUFFER_MAX_EVENTS=100
+SSE_MAX_CONNECTIONS_PER_PROCESS=1000
+
+# Maps
+ROUTING_URL=https://router.project-osrm.org
+GEOCODING_URL=https://photon.komoot.io
 ```
 
-The five-second ping interval describes expected rider-app behaviour; the backend must tolerate jitter. `RIDER_OFFLINE_SECONDS=60` is the business freshness threshold from the brief. Other values are v1 defaults and should be tuned by tests.
+The rider app sends a ping about every five seconds; the backend must tolerate jitter. `RIDER_OFFLINE_SECONDS=60` is the business freshness threshold from the brief. The other values are choices of this project.
 
-## 22. Implementation boundaries
+## 22. Where the code is
 
-Suggested module layout:
+| Files in `app/modules` | Responsibility |
+|---|---|
+| `locations/router.py`, `access.py` | The ping endpoint; who may send pings |
+| `locations/store.py` | Every Redis script for positions, freshness, and the offline sweep |
+| `tracking/router.py`, `service.py` | The endpoints; reading the order and checking access |
+| `tracking/stream.py`, `hub.py` | One customer's stream; the Pub/Sub connection that streams share |
+| `tracking/eta.py`, `arrivals.py`, `roads.py` | ETA, arrival times for restaurants, road routes |
+| `places/router.py`, `search.py` | Address search |
 
-```text
-app/
-  modules/
-    locations/
-      router.py
-      schemas.py
-      service.py
-      redis_repository.py
-      geo_index.py
-      freshness.py
-      offline_sweeper.py
-
-    tracking/
-      router.py
-      service.py
-      authorization.py
-      snapshot.py
-      sse.py
-      subscription_manager.py
-      event_router.py
-
-    eta/
-      service.py
-      haversine.py
-      models.py
-      config.py
-
-  infrastructure/
-    redis.py
-    pubsub.py
-```
-
-Responsibilities:
-
-- `locations.router`: HTTP parsing and rider authentication dependency.
-- `locations.service`: validate the authenticated rider's request and orchestrate the Redis write.
-- `locations.redis_repository`: Redis hash/GEO/ZSET access and Lua script invocation.
-- `locations.freshness`: shared freshness evaluation helpers used by dispatch and tracking.
-- `locations.offline_sweeper`: periodic stale-member cleanup and one-time stale event publication.
-- `tracking.authorization`: resource-level access checks for an order.
-- `tracking.snapshot`: combine PostgreSQL order/assignment state with Redis latest location.
-- `tracking.subscription_manager`: multiplex Redis subscriptions to local SSE clients.
-- `tracking.sse`: encode events and manage stream lifecycle/heartbeats.
-- `eta.service`: calculate and throttle approximate delivery estimates.
-
-Dispatch may call the Location module's candidate/freshness interface, but it must still perform durable eligibility and capacity checks through its own repository/transaction logic. The Location module must not assign riders.
+Dispatch uses the candidate search in `locations/store.py`, but makes the durable eligibility and capacity checks itself. The locations module never assigns riders.
 
 ## 23. Out of scope for v1
 
-The initial implementation does not require:
+The system does not have:
 
 - permanent storage of every five-second GPS ping;
 - historical route playback;
-- real road-network routing or live traffic integration;
+- live traffic, or road routes in the ETA;
 - map matching or geofencing;
 - WebSocket bidirectional messaging;
 - multi-city or global geospatial partitioning;
-- rider-to-customer chat or voice calls;
+- voice calls inside the app (the Call button opens the phone's dialler);
 - customer-controlled location sharing beyond the active order's tracking authorization;
 - machine-learning ETA prediction.
-
-These features can be considered after the required location, dispatch and SSE behaviours are correct and measured.
-
-## 24. Open decisions to confirm before implementation
-
-| Decision | Proposed v1 choice | Why it needs confirmation |
-|---|---|---|
-| Optional ping sequence | Accept optional `sequence`; use it when supplied | The brief only requires coordinates, so evaluation compatibility must be preserved |
-| Low-accuracy GPS | Accept for heartbeat but mark low confidence; exclude from precise ETA if above threshold | Avoid falsely taking riders offline due to poor GPS while avoiding misleading tracking |
-| Stale location retention | Keep latest metadata for up to five minutes with explicit stale marker; remove GEO membership after 60 seconds | Lets the customer see when the last location was observed without making it dispatch-eligible |
-| Browser SSE authentication | Secure cookie or `fetch()` streaming with Authorization header | Native `EventSource` cannot set arbitrary Authorization headers |
-| ETA before pickup | Estimate delivery time as rider-to-restaurant + pickup buffer + restaurant-to-customer | Customer needs delivery ETA, while the rider is still approaching pickup |
-| ETA tuning | 20 km/h average, 1.3 road multiplier, 3-minute pickup buffer as configurable defaults | These are approximations and must be validated against simulator expectations |
-| Redis Pub/Sub scaling | Shared subscription manager per API process | Avoid one Redis connection per SSE client as connection count grows |
-
-If an evaluation requirement specifies a different location payload, SSE authentication mode, or ETA convention, update the API contract and implementation while preserving the core guarantees: server-side freshness, authorized tracking, and no stale locations used for dispatch.
-
-## 25. Acceptance criteria
-
-This design is ready to implement when the following can be demonstrated:
-
-- [ ] `POST /api/riders/{id}/location` accepts the required `{lat, lng}` body and checks rider identity.
-- [ ] Coordinates are validated and stored in Redis GEO with longitude/latitude in the correct order.
-- [ ] Last-seen time is assigned by the server/Redis, not trusted from the rider device.
-- [ ] GEO, last-seen, and latest-location metadata are updated atomically.
-- [ ] A rider older than 60 seconds is excluded from dispatch even if the cleanup task has not run.
-- [ ] The offline sweeper cannot delete a concurrently refreshed rider location.
-- [ ] Offline status does not silently release active assignments or rider capacity.
-- [ ] `GET /api/orders/{id}/track` authenticates and authorizes the caller before streaming.
-- [ ] SSE sends an initial snapshot and streams location, status, assignment, ETA, stale-location and heartbeat events as applicable.
-- [ ] Reconnection returns a fresh snapshot; no durable replay guarantee is claimed for Redis Pub/Sub.
-- [ ] Only the authorized order's customer/participants receive its rider tracking information.
-- [ ] ETA is bounded, labelled approximate, and unavailable when location is stale or missing.
-- [ ] The location path does not perform a PostgreSQL write for every GPS ping.
-- [ ] Redis/API/SSE metrics and structured logs are available without exposing raw secrets or unnecessary precise location data.
-- [ ] Integration and load tests exercise location freshness, SSE fan-out, reconnects and Redis failure recovery.
-
----
 
 ## Appendix A. Key terminology
 

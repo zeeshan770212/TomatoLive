@@ -52,7 +52,7 @@ This document does not redefine the complete order state machine, payment webhoo
 ## 3. Design principles
 
 1. **Asynchronous dispatch:** the restaurant status endpoint records `READY` and a durable dispatch intent, then returns. It does not search for riders or wait for offer acceptance.
-2. **Sequential offers:** one order has at most one pending offer at a time. Candidates are tried in nearest-first order.
+2. **Sequential offers:** one order has at most one pending offer at a time. Candidates are tried in nearest-first order, after riders who can add the order to a trip (Section 8.8).
 3. **At-least-once processing:** queue jobs can be delivered more than once. Dispatch handlers must be idempotent.
 4. **PostgreSQL is authoritative:** order status, dispatch session, offer state, assignment state, and rider capacity live in PostgreSQL.
 5. **Redis is a discovery index:** location freshness and proximity are used to find candidates, not to prove assignment eligibility.
@@ -60,8 +60,8 @@ This document does not redefine the complete order state machine, payment webhoo
 7. **Capacity is committed on assignment, screened on offer:** only an assignment changes `active_order_count`, but unexpired pending offers are counted before another offer is sent to the same rider.
 8. **Database time is authoritative:** the 30-second offer deadline is evaluated using PostgreSQL time.
 9. **No long network calls while holding critical row locks:** Redis candidate discovery happens before the short transaction that creates an offer.
-10. **Recovery is designed in:** scheduled timeout tasks are convenient wake-ups; database sweepers and reconciliation are the recovery mechanism.
-11. **History is retained:** declined, expired, and cancelled offers remain available for audit and operational analysis.
+10. **Recovery is designed in:** a sweeper that runs every second expires offers and resumes searches from the database alone.
+11. **History is retained:** rejected, expired, and cancelled offers remain available for audit and operational analysis.
 12. **Fail closed:** when authoritative state cannot be checked, the system does not create an assignment.
 
 ## 4. Dispatch domain model
@@ -104,7 +104,7 @@ stateDiagram-v2
     ASSIGNED --> CANCELLED: Pre-pickup cancellation and assignment release
 ```
 
-`ASSIGNED` and `CANCELLED` are terminal for the dispatch session in the initial model. `EXHAUSTED` is a recoverable waiting state rather than proof that the order can never be assigned.
+`CANCELLED` is terminal. `ASSIGNED` changes only if the order is cancelled before pickup. `EXHAUSTED` is a recoverable waiting state rather than proof that the order can never be assigned.
 
 ### 4.2 Offer states
 
@@ -112,7 +112,7 @@ The schema-defined offer states are:
 
 - `PENDING`: waiting for the addressed rider;
 - `ACCEPTED`: accepted and used to create the assignment;
-- `REJECTED`: rider declined, or acceptance could not proceed because the rider was no longer eligible;
+- `REJECTED`: the rider tried to accept but was disabled, not accepting orders, or full;
 - `EXPIRED`: the acceptance deadline passed before a valid acceptance;
 - `CANCELLED`: the order or dispatch session was cancelled before the offer was consumed.
 
@@ -122,7 +122,7 @@ Allowed transitions:
 stateDiagram-v2
     [*] --> PENDING
     PENDING --> ACCEPTED: Valid acceptance wins
-    PENDING --> REJECTED: Rider declines / eligibility lost
+    PENDING --> REJECTED: Eligibility lost at acceptance
     PENDING --> EXPIRED: Deadline passes
     PENDING --> CANCELLED: Order or session cancelled
 ```
@@ -168,7 +168,7 @@ flowchart TD
 The flow has two independent outcomes:
 
 - **Successful assignment:** the offer is accepted, an assignment is inserted, rider capacity is incremented, and the session becomes `ASSIGNED` in one transaction.
-- **No immediate assignment:** dispatch returns to `SEARCHING` or `EXHAUSTED` and retries according to policy. The order remains `READY`; it is not silently failed or cancelled.
+- **No immediate assignment:** dispatch returns to `SEARCHING` or `EXHAUSTED` and retries according to policy. The order remains `READY` while the search goes on. If no rider is found within `ORDER_RIDER_SEARCH_TIMEOUT_MINUTES` (45), it is cancelled and refunded.
 
 ## 6. Triggering dispatch when an order becomes READY
 
@@ -188,8 +188,7 @@ Content-Type: application/json
 
 The Order module validates that:
 
-- the authenticated user is a restaurant user;
-- the restaurant owns the order;
+- the user is the restaurant that owns the order, or operations staff (recorded as an override);
 - the current order status is `ACCEPTED`;
 - payment has succeeded;
 - the requested transition is legal.
@@ -203,7 +202,7 @@ Within one PostgreSQL transaction:
 1. Lock the order row.
 2. Validate the current status and actor authorization.
 3. Change `orders.status` from `ACCEPTED` to `READY`.
-4. Append the `ORDER_READY`/status-change record to `order_events`.
+4. Append a `STATUS_CHANGED` record to `order_events`.
 5. Insert one `dispatch_sessions` row with status `SEARCHING`, initial search radius, and zero attempts.
 6. Insert an `ORDER_READY` event into `outbox_events`.
 7. Commit.
@@ -226,27 +225,23 @@ It returns after the database transaction commits. The response confirms that th
 
 ### 7.1 Queue technology
 
-The initial implementation uses Celery with Redis as the broker, as selected in `01-system-architecture.md`. The application image is shared by the API and worker processes.
+Dispatch uses Celery with Redis as the broker, as selected in `01-system-architecture.md`. The application image is shared by the API and worker processes.
 
-Logical task types include:
+The tasks are:
 
 | Task | Trigger | Purpose |
 |---|---|---|
-| `dispatch_order(order_id)` | `ORDER_READY` outbox event or retry event | Find and offer to the next candidate |
-| `process_offer_expiry(offer_id)` | Delayed wake-up after offer creation | Attempt to expire an overdue offer |
-| `sweep_expired_offers()` | Periodic scheduler | Recover overdue offers if delayed tasks are lost |
-| `retry_exhausted_dispatch_sessions()` | Periodic scheduler | Reactivate eligible exhausted sessions when retry is due |
-| `reconcile_dispatch_state()` | Periodic scheduler | Detect inconsistent or stuck dispatch state |
+| `dispatch.order(order_id, event_id)` | `ORDER_READY` or `DISPATCH_RETRY` outbox event | Find and offer to the next candidate |
+| `dispatch.recover` | Every second | Expire overdue offers; resume searches that are due or lost |
+| `dispatch.check_invariants` | Every minute | Log broken invariants (Section 18.2) |
 
-The queue payload should contain stable identifiers and a schema/event version, not mutable copies of business records. The worker reloads authoritative state from PostgreSQL.
+The queue payload contains only stable identifiers, not mutable copies of business records. The worker reloads authoritative state from PostgreSQL.
 
 Example logical payload:
 
 ```json
 {
   "event_id": "<outbox-event-uuid>",
-  "event_type": "ORDER_READY",
-  "schema_version": 1,
   "order_id": "<order-uuid>"
 }
 ```
@@ -255,7 +250,7 @@ Example logical payload:
 
 The design assumes a queue task may run more than once. This is normal for a reliable background-processing system.
 
-A duplicate `dispatch_order` task must not create another pending offer. The worker checks the current order, session, assignment, and pending-offer state under database locks before inserting an offer.
+A duplicate `dispatch.order` task must not create another pending offer. The worker checks the current order, session, assignment, and pending-offer state under database locks before inserting an offer.
 
 The database is the deduplication boundary. Celery task IDs or broker delivery semantics are not used as the only correctness mechanism.
 
@@ -311,7 +306,7 @@ The companion Redis sorted set is:
 riders:last_seen
 ```
 
-Each rider's score is the server-received last-seen timestamp, expressed as Unix epoch milliseconds or seconds consistently across the application. The Location module owns this key and its update semantics.
+Each rider's score is the server-received last-seen timestamp, expressed as Unix epoch milliseconds. The Location module owns this key and its update semantics.
 
 A rider is considered location-fresh when:
 
@@ -359,7 +354,7 @@ Before looking for the nearest rider, dispatch looks for one who can add the ord
 - be online within 2 km, accepting orders, with a free place;
 - pass both customers with at most `DISPATCH_BATCH_MAX_DETOUR_M` (1 km) of extra travel for the later one.
 
-The smallest detour wins. If nobody qualifies, or the rider ignores the offer, the ordinary nearest-rider search applies. This step only suggests a rider: the offer is made and accepted by the same transactions, which also recheck that the first order has not left. `dispatch_offers.batched_with_order_id` records the first order.
+The smallest detour wins. If nobody qualifies, or the rider ignores the offer, the ordinary nearest-rider search applies. This step only suggests a rider: the offer is made and accepted by the same transactions. Making the offer also rechecks that the first order has not left. `dispatch_offers.batched_with_order_id` records the first order.
 
 ### 8.9 Surge
 
@@ -369,7 +364,7 @@ An area is in a surge when at least `DISPATCH_SURGE_MIN_WAITING` (5) orders near
 
 ### 9.1 Initial policy
 
-The initial proposed configuration is:
+The defaults are:
 
 | Setting | Initial value | Meaning |
 |---|---:|---|
@@ -378,7 +373,7 @@ The initial proposed configuration is:
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | `30` | Required offer acceptance window |
 | `RIDER_OFFLINE_SECONDS` | `60` | Required rider inactivity threshold |
 | `DISPATCH_NO_CANDIDATE_RETRY_SECONDS` | `5` | Wait before searching again when no candidate is found |
-| `DISPATCH_CANDIDATE_BATCH_SIZE` | `100` | Proposed candidate batch limit; tune through tests |
+| `DISPATCH_CANDIDATE_BATCH_SIZE` | `100` | Candidate batch size |
 
 Only the 30-second offer window and 60-second offline threshold are fixed by the brief. Radius, candidate limit, and no-candidate retry are configurable initial assumptions, not evaluator-mandated constants.
 
@@ -395,7 +390,7 @@ If no eligible candidate is available:
 1. Lock the order and dispatch session.
 2. Reconfirm the order is still `READY` and no active assignment or pending offer exists.
 3. Set the session to `EXHAUSTED` and increment `search_round`, so riders already tried become eligible again.
-4. Store the current search radius and a `next_attempt_at` time.
+4. Set `search_radius_m` to `DISPATCH_MAX_RADIUS_M` and store a `next_attempt_at` time.
 5. Store a safe diagnostic code such as `NO_ELIGIBLE_CANDIDATE`.
 6. Commit.
 
@@ -403,7 +398,7 @@ The scheduler later finds due `EXHAUSTED` sessions and changes them back to `SEA
 
 ### 9.4 Previously offered riders and search rounds
 
-Within one search round, an order is offered to a rider at most once. The unique `(order_id, search_round, rider_id)` constraint enforces this, so a rider who declines or times out is skipped while others nearby are tried.
+Within one search round, an order is offered to a rider at most once. The unique `(order_id, search_round, rider_id)` constraint enforces this, so a rider who lets an offer expire is skipped while others nearby are tried.
 
 When every eligible rider in range has been tried, the round ends and the next one starts after `DISPATCH_NO_CANDIDATE_RETRY_SECONDS`. Riders from earlier rounds can then be offered the order again, so an order is never permanently stuck because the only nearby rider missed one offer. The wait between rounds prevents a tight loop. Riders who are full are filtered out before an offer is made, so being busy never uses up a rider's turn.
 
@@ -431,14 +426,11 @@ Candidate discovery happens before this transaction. Once a candidate is selecte
 1. Lock the order row.
 2. Lock the dispatch session row.
 3. Verify the order remains `READY`.
-4. Verify the session remains `SEARCHING` and the order has no active assignment.
-5. Verify no pending offer exists for the order.
-6. Lock the candidate rider row, then recheck `is_enabled`, `is_accepting_orders`, and `active_order_count + unexpired PENDING offers < capacity`. If the rider no longer qualifies, roll back and try the next candidate.
-7. Verify no offer exists for this `(order_id, search_round, rider_id)`.
-8. Insert `dispatch_offers` with status `PENDING`, the next `sequence_no`, distance snapshot, `offered_at`, and database-calculated `expires_at`.
-9. Increment session `attempt_count`, set `last_attempt_at`, change status to `OFFER_PENDING`, and clear `next_attempt_at`.
-10. Insert an `OFFER_CREATED` outbox event if an asynchronous notification is required.
-11. Commit.
+4. Verify the session is still `SEARCHING` in the same `search_round`. This also rules out an open offer or an active assignment.
+5. Lock the candidate rider row, then recheck `is_enabled`, `is_accepting_orders`, and `active_order_count + unexpired PENDING offers < capacity`. If the rider no longer qualifies, roll back and try the next candidate.
+6. Insert `dispatch_offers` with status `PENDING`, the next `sequence_no`, distance snapshot, `offered_at`, and database-calculated `expires_at`.
+7. Increment session `attempt_count`, set `last_attempt_at`, change status to `OFFER_PENDING`, and clear `next_attempt_at`.
+8. Commit. Riders already tried this round are filtered out beforehand; the unique indexes are the final guard.
 
 The offer deadline should be calculated using database time, conceptually:
 
@@ -476,7 +468,7 @@ The endpoint returns pending, unexpired offers for the authenticated rider in th
 }
 ```
 
-A push-notification or realtime rider-notification adapter may be added, but the correctness of dispatch must not depend on delivery of a push notification. The rider API remains the authoritative way to retrieve active offers.
+There are no push notifications. The rider app polls `GET /api/riders/{rider_id}/dashboard`, which shows the same open offers with more detail.
 
 ## 11. Offer acceptance
 
@@ -513,8 +505,9 @@ Use PostgreSQL `READ COMMITTED` with explicit locks and constraints. Follow the 
 1. `orders` row;
 2. `dispatch_sessions` row;
 3. `dispatch_offers` row;
-4. `riders` row;
-5. related assignment/event/outbox inserts.
+4. any active `rider_assignments` row;
+5. `riders` row;
+6. related assignment/event/outbox inserts.
 
 The transaction proceeds as follows:
 
@@ -537,21 +530,10 @@ The transaction proceeds as follows:
 
 The offer transition, assignment insert, capacity increment, session update, and associated event records are one atomic unit. The service must never commit an `ACCEPTED` offer without an active assignment, or an active assignment without the corresponding capacity increment.
 
-### 11.4 Conditional capacity update
+### 11.4 Capacity update
 
-The rider row must be locked before the capacity check. The application may also use a conditional update as a defensive assertion:
-
-```sql
-UPDATE riders
-SET active_order_count = active_order_count + 1,
-    updated_at = clock_timestamp()
-WHERE id = :rider_id
-  AND is_enabled = TRUE
-  AND is_accepting_orders = TRUE
-  AND active_order_count < capacity;
-```
-
-Exactly one updated row is required. Zero updated rows means the rider is no longer eligible or is full. The assignment insert and update must be in the same transaction.
+The rider row is locked before the capacity check, and the counter is increased in the same transaction as the
+assignment insert.
 
 The check constraint `0 <= active_order_count AND active_order_count <= capacity` is a final database safeguard. The partial unique index on active assignments is the final order-level safeguard.
 
@@ -563,11 +545,12 @@ Illustrative response:
 {
   "offer_id": "<offer-uuid>",
   "order_id": "<order-uuid>",
+  "assignment_id": "<assignment-uuid>",
   "status": "ACCEPTED"
 }
 ```
 
-The order's customer-facing status remains `READY` until the assigned rider confirms pickup.
+The order's customer-facing status remains `READY` until pickup is confirmed: by the restaurant with the rider's pickup code, or by the rider for evaluation orders, which have no codes.
 
 ## 12. Capacity model
 
@@ -635,7 +618,7 @@ A repeated completion or cancellation sees a terminal assignment state and must 
 
 ## 13. Offer timeout and expiry
 
-**v1 implementation:** the sweeper in Section 13.3 runs every second and is the only expiry mechanism. The optional delayed task in Section 13.2 is not used, because the sweeper is fast enough and survives restarts.
+The sweeper in Section 13.2 runs every second and is the only expiry mechanism. It is fast enough and survives restarts.
 
 ### 13.1 Deadline
 
@@ -659,13 +642,7 @@ status = PENDING AND expires_at <= clock_timestamp()
 
 The comparison uses PostgreSQL time at execution. Client clocks are never used to decide whether an offer is still valid.
 
-### 13.2 Primary delayed wake-up
-
-After the offer transaction commits, a delayed Celery task may be scheduled to run at or shortly after the 30-second deadline. This is an efficiency mechanism that avoids repeatedly scanning all pending offers.
-
-The delayed task is not the source of truth. Scheduling can fail or be lost during a process restart.
-
-### 13.3 Periodic expiry sweeper
+### 13.2 Periodic expiry sweeper
 
 A periodic sweeper queries for overdue pending offers:
 
@@ -676,9 +653,9 @@ WHERE status = 'PENDING'
   AND expires_at <= clock_timestamp();
 ```
 
-In a multi-worker deployment, rows can be claimed in bounded batches. Use `FOR UPDATE SKIP LOCKED` only for safe work claiming; each claimed offer still goes through the same conditional state-transition logic and lock ordering.
+Up to 200 overdue offers are read per run without locking. Each is then expired in its own transaction, which checks again under the locks.
 
-### 13.4 Expiry transaction
+### 13.3 Expiry transaction
 
 For each due offer:
 
@@ -688,12 +665,12 @@ For each due offer:
 4. Confirm offer status is `PENDING` and `expires_at <= clock_timestamp()`.
 5. Change offer status to `EXPIRED` and set `responded_at`.
 6. If the order remains `READY`, session remains `OFFER_PENDING`, and no active assignment exists, change session to `SEARCHING` and set `next_attempt_at` 30 seconds ahead. If the job has not run by then it was lost, and the sweeper sends another.
-7. Insert `OFFER_EXPIRED` and dispatch-retry outbox events as appropriate.
+7. Insert a `DISPATCH_RETRY` outbox event.
 8. Commit.
 
 The next dispatch task discovers the next nearest eligible rider, excluding riders already offered this order in the current search round.
 
-### 13.5 Acceptance versus expiry race
+### 13.4 Acceptance versus expiry race
 
 The expiry worker and acceptance endpoint both lock the same order/session/offer records in the same order.
 
@@ -707,23 +684,10 @@ The invariant is:
 
 > **One offer can have exactly one terminal outcome, and an expired offer can never produce an assignment.**
 
-### 13.6 Early delayed-task execution
-
-If a delayed task wakes before `expires_at`, it must not expire the offer. It may reschedule itself for the remaining delay or exit and let the sweeper process it later. The database timestamp remains authoritative.
-
 ## 14. Rider rejection
 
-The assignment requires acceptance and timeout behaviour; it does not require a rejection endpoint. The data model includes `REJECTED`, so an explicit rider decline can be supported as an optional extension.
-
-If implemented, the endpoint should be documented separately in `06-api-contracts.md`, for example:
-
-```http
-POST /api/riders/{rider_id}/offers/{offer_id}/reject
-```
-
-The rejection operation must authenticate the rider, confirm offer ownership, lock order/session/offer in the standard order, transition only `PENDING` to `REJECTED`, and schedule the next candidate. It must not create or decrement an assignment.
-
-Do not make the required evaluator flow depend on this optional endpoint. Timeout alone is sufficient to move to the next rider.
+There is no endpoint for declining an offer; an ignored offer expires after 30 seconds. `REJECTED` is used when a rider
+tries to accept but is disabled, not accepting orders, or full. The search then continues with the next rider.
 
 ## 15. Dispatch cancellation
 
@@ -763,12 +727,14 @@ Use PostgreSQL `READ COMMITTED` with explicit row locks and constraints for disp
 For transactions touching dispatch-owned records, follow the order already established in `02-database-design.md`:
 
 1. `orders` row;
-2. `dispatch_sessions` row, when present;
-3. `dispatch_offers` or `rider_assignments` row;
-4. `riders` row;
-5. audit/outbox inserts.
+2. `payments` row, when needed;
+3. `dispatch_sessions` row, when present;
+4. `dispatch_offers` row;
+5. `rider_assignments` row;
+6. `riders` row;
+7. order-event/outbox inserts.
 
-All code paths that touch the same records must follow this order where possible. This includes accept, expire, reject, cancellation, pickup, completion, and assignment release.
+All code paths that touch the same records follow this order: accept, expire, cancellation, pickup, completion, and assignment release. `RowLocks` raises an error if one does not.
 
 ### 16.3 Keep transactions short
 
@@ -823,7 +789,7 @@ A deadlock may still occur due to interactions with other transaction paths. Det
 
 ### 17.5 Acceptance and expiry execute simultaneously
 
-**Scenario:** the rider taps accept as the expiry task wakes.
+**Scenario:** the rider taps accept as the sweeper expires the offer.
 
 **Protection:** both operations lock the same order, session, and offer in the same order and use conditional state transitions based on database time.
 
@@ -865,7 +831,7 @@ A deadlock may still occur due to interactions with other transaction paths. Det
 
 **Scenario:** dispatch worker cannot query GEO or last-seen data.
 
-**Protection:** no candidate is inferred from stale application memory. The worker records a safe transient error and schedules a retry. PostgreSQL order/session state remains unchanged except for retry diagnostics.
+**Protection:** no candidate is inferred from stale application memory. The task fails and Celery retries it with backoff. PostgreSQL state is unchanged.
 
 **Expected result:** no unsafe assignment; dispatch resumes when Redis recovers.
 
@@ -884,83 +850,62 @@ A deadlock may still occur due to interactions with other transaction paths. Det
 | Duplicate `ORDER_READY` task | Exit if session already has pending offer or assignment | Idempotent worker checks and constraints |
 | Worker crashes before offer commit | Transaction rolls back | Queue redelivery |
 | Worker crashes after offer commit | Existing pending offer remains authoritative | Duplicate job observes `OFFER_PENDING` and exits |
-| Offer delayed task is lost | Offer remains pending until deadline | Periodic expiry sweeper |
-| Expiry worker runs early | Do not expire before database deadline | Requeue or periodic sweeper |
 | Rider accepts after deadline | Reject; no assignment | Expiry sweeper advances dispatch |
-| Notification delivery fails | Keep offer state; rider can still query offers | Retry notification adapter; offers API |
 | Redis unavailable | Do not create an offer from unverified location | Retry dispatch with backoff |
 | Candidate is now full | Skip candidate | Continue to the next candidate in this round |
 | No candidates in radius | Mark session `EXHAUSTED` and schedule retry | Radius expansion / due-session scheduler |
 | Outbox event is published twice | Consumer processes idempotently | Event ID and current state checks |
-| Capacity counter mismatch detected | Alert and investigate; do not silently overwrite | Controlled reconciliation transaction |
+| Capacity counter mismatch detected | Alert and investigate; do not silently overwrite | Logged as `dispatch.invariant_violated`; repaired by hand |
 
 ### 18.1 Bounded retry policy
 
 Retry transient infrastructure errors (Redis timeout, temporary database connectivity, broker outage) with exponential backoff and jitter. Keep retry counts and last safe error code visible in logs/metrics. After the configured retry threshold, retain the task/session for operator visibility and periodic recovery rather than silently dropping the order.
 
-Business outcomes such as `ORDER_ALREADY_ASSIGNED`, `ORDER_CANCELLED`, `OFFER_EXPIRED`, or `RIDER_CAPACITY_REACHED` are not generic retryable infrastructure errors. They lead to a deterministic state transition or conflict response.
+Business outcomes such as `ORDER_ALREADY_ASSIGNED`, `OFFER_NOT_AVAILABLE`, `OFFER_EXPIRED`, or `RIDER_CAPACITY_REACHED` are not generic retryable infrastructure errors. They lead to a deterministic state transition or conflict response.
 
 ### 18.2 Reconciliation jobs
 
-The maintenance worker should check for at least the following:
+`dispatch.check_invariants` looks every minute for:
 
-- `READY` orders without a dispatch session;
-- `SEARCHING` sessions that have no scheduled or queued work for too long;
-- `OFFER_PENDING` sessions whose pending offer has expired;
-- pending offers whose session is no longer `OFFER_PENDING`;
-- `ASSIGNED` sessions without an active assignment;
-- active assignments for orders that are no longer in an eligible lifecycle state;
-- rider `active_order_count` values that differ from the count of active assignment rows.
+- an order with two active riders, or accepted twice;
+- a rider over capacity, or whose `active_order_count` differs from their active assignments;
+- an offer accepted after its deadline, or without an assignment;
+- an active assignment on a closed order;
+- a session that disagrees with its offer;
+- a `READY` order without a session.
 
-The database design specifies the core reconciliation queries. Reconciliation should alert on inconsistent data and only repair automatically when the repair is unambiguous and implemented as a transaction with audit records.
+Anything found is logged and never repaired automatically. Overdue offers and stuck searches are handled by `dispatch.recover`.
 
 ## 19. Dispatch observability
 
 Use structured logs with stable identifiers. Avoid logging JWTs, raw webhook signatures, phone numbers, or unnecessary customer address details.
 
-Recommended log events:
+Log events:
 
-| Event | Useful fields |
+| Event | Fields |
 |---|---|
-| `dispatch_job_started` | order_id, task_id, attempt |
-| `dispatch_candidates_found` | order_id, candidate_count, radius_m |
-| `dispatch_candidate_skipped` | order_id, rider_id, reason_code |
-| `dispatch_offer_created` | order_id, offer_id, rider_id, sequence_no, distance_m, expires_at |
-| `dispatch_offer_accepted` | order_id, offer_id, rider_id, assignment_id |
-| `dispatch_offer_expired` | order_id, offer_id, rider_id |
-| `dispatch_offer_rejected` | order_id, offer_id, rider_id, reason_code |
-| `dispatch_assignment_conflict` | order_id, rider_id, conflict_code |
-| `dispatch_session_exhausted` | order_id, radius_m, attempts |
-| `dispatch_session_reactivated` | order_id, radius_m |
-| `rider_capacity_released` | order_id, rider_id, assignment_id, new_active_count |
+| `dispatch.job_finished` | order_id, outcome |
+| `dispatch.offer_created` | order_id, offer_id, rider_id, sequence_no, distance_m, batched_with, surge |
+| `dispatch.offer_accepted`, `dispatch.offer_expired` | order_id, offer_id, rider_id |
+| `dispatch.assignment_conflict` | offer_id, rider_id, code |
+| `dispatch.no_candidate` | order_id, round |
+| `dispatch.invariant_violated` | The broken rule |
 
 ### 19.1 Metrics
 
-Recommended Prometheus metrics:
-
 | Metric | Type | Meaning |
 |---|---|---|
-| `dispatch_jobs_received_total` | Counter | Dispatch jobs consumed |
-| `dispatch_jobs_duplicate_total` | Counter | Duplicate/no-op dispatch jobs |
-| `dispatch_jobs_failed_total` | Counter | Dispatch job failures by safe error class |
-| `dispatch_candidates_examined_total` | Counter | Candidate rows evaluated |
-| `dispatch_offers_created_total` | Counter | Offers created |
-| `dispatch_offers_accepted_total` | Counter | Offers accepted |
-| `dispatch_offers_expired_total` | Counter | Offers expired |
-| `dispatch_offers_rejected_total` | Counter | Offers rejected |
-| `dispatch_no_candidate_total` | Counter | Searches with no eligible candidate |
-| `dispatch_assignment_conflict_total` | Counter | Assignment attempts rejected by invariant checks |
 | `dispatch_assignment_latency_seconds` | Histogram | READY-to-assignment duration |
-| `dispatch_offer_response_seconds` | Histogram | Offer creation-to-response duration |
-| `dispatch_queue_wait_seconds` | Histogram | Queue enqueue-to-worker-start duration |
-| `rider_active_orders` | Gauge | Current active assignments per rider; avoid rider ID as a high-cardinality label |
-| `dispatch_sessions_by_status` | Gauge | Session counts by status |
+| `dispatch_assignment_conflict_total` | Counter | Refused accepts, by `code` |
+| `riders_online_current` | Gauge | Riders online |
+| `celery_queue_depth` | Gauge | Jobs waiting, by queue |
+| `outbox_pending_events`, `outbox_oldest_pending_seconds` | Gauge | Events not yet published |
 
 Do not attach order IDs, rider IDs, customer IDs, or offer IDs as Prometheus labels. Put those identifiers in structured logs and traces instead.
 
-### 19.2 Operational alerts
+### 19.2 What to watch
 
-Initial alert conditions should include:
+No alerts are configured. Conditions worth watching:
 
 - growing dispatch queue depth or queue wait time;
 - READY orders remaining unassigned beyond an operational threshold;
@@ -971,7 +916,7 @@ Initial alert conditions should include:
 - repeated Redis or PostgreSQL dispatch failures;
 - a session stuck in `OFFER_PENDING` beyond its offer deadline plus recovery allowance.
 
-Thresholds should be tuned from simulator and load-test results rather than guessed permanently.
+Document 07, Section 19 says where to see them and what to do.
 
 ## 20. Security and authorization
 
@@ -1038,26 +983,24 @@ Success response:
 {
   "offer_id": "<offer-uuid>",
   "order_id": "<order-uuid>",
+  "assignment_id": "<assignment-uuid>",
   "status": "ACCEPTED"
 }
 ```
 
-The API contract should use the shared error envelope defined in the architecture/API documents. Suggested dispatch error codes:
+The API contract should use the shared error envelope defined in the architecture/API documents. Dispatch error codes:
 
 | Code | HTTP status | Meaning |
 |---|---:|---|
 | `UNAUTHORIZED` | 401 | Missing or invalid rider JWT |
-| `FORBIDDEN` | 403 | Caller is not the rider identified by the path, or does not own the offer |
-| `OFFER_NOT_FOUND` | 404 | Offer does not exist or is not visible to caller |
+| `FORBIDDEN` | 403 | Caller is not the rider identified by the path |
+| `OFFER_NOT_FOUND` | 404 | Offer does not exist or belongs to another rider |
 | `OFFER_EXPIRED` | 409 | Offer deadline passed |
-| `OFFER_NOT_AVAILABLE` | 409 | Offer is already accepted, rejected, cancelled, or otherwise not pending |
-| `ORDER_NOT_DISPATCHABLE` | 409 | Order is not READY or dispatch session is not eligible |
+| `OFFER_NOT_AVAILABLE` | 409 | Offer is already accepted, rejected, cancelled, or otherwise not pending, or the order is no longer READY |
 | `RIDER_CAPACITY_REACHED` | 409 | Rider has no remaining capacity |
 | `RIDER_UNAVAILABLE` | 409 | Rider is disabled or not accepting orders |
 | `ORDER_ALREADY_ASSIGNED` | 409 | Order already has an active assignment |
 | `INTERNAL_ERROR` | 500 | Unexpected failure; do not expose database internals |
-
-The API specification may choose to return a generic `OFFER_NOT_AVAILABLE` for some ownership cases to avoid information disclosure. The externally visible behaviour must be consistent and documented.
 
 ## 22. Database constraints relied upon by dispatch
 
@@ -1076,22 +1019,7 @@ These constraints are not replaced by API validation. They are required because 
 
 ## 23. Testing strategy
 
-### 23.1 Unit tests
-
-Test:
-
-- radius and candidate configuration parsing;
-- candidate distance ordering and stable tie-break;
-- filtering stale/missing last-seen data;
-- filtering rider IDs already offered in the current round;
-- counting unexpired pending offers towards capacity;
-- dispatch-session state transition rules;
-- offer state transition rules;
-- database-time expiry boundary handling;
-- retry/backoff calculation;
-- mapping offer rows to the required API response.
-
-### 23.2 Integration tests
+### 23.1 Integration tests
 
 Run against real PostgreSQL and Redis test instances:
 
@@ -1107,7 +1035,7 @@ Run against real PostgreSQL and Redis test instances:
 - Redis outage does not create unsafe offers;
 - worker redelivery does not duplicate offers or assignments.
 
-### 23.3 Concurrency tests
+### 23.2 Concurrency tests
 
 These tests must use concurrent database transactions and real PostgreSQL locking semantics. SQLite or mocked repositories are insufficient for proving these invariants.
 
@@ -1122,13 +1050,13 @@ These tests must use concurrent database transactions and real PostgreSQL lockin
 | Cancel/accept race | Run cancellation and accept concurrently | No assignment for cancelled order; no leaked capacity |
 | Duplicate delivery | Complete same assignment concurrently twice | Counter decremented once |
 | Duplicate task after commit | Redeliver task after first commit | No second offer |
-| Expiry task lost | Skip delayed expiry task and run sweeper | Offer expires and dispatch progresses |
+| Offer not answered | Run the sweeper after the deadline | Offer expires and dispatch progresses |
 | Rider counter consistency | Create/complete/cancel assignments under concurrent load | Counter equals active assignment count |
 | Offer uniqueness | Attempt duplicate rider/order offer inserts | Unique constraint rejects duplicate |
 | Offer spreading | Two workers offer different orders to a rider with one free slot | One pending offer; the other order goes to the next rider |
 | Re-offer | Only nearby rider lets an offer expire | The order is offered to them again in the next round |
 
-### 23.4 Evaluation workload
+### 23.3 Evaluation workload
 
 The required evaluation workload is 100 riders and 300 orders over two minutes. The test should drive the full dispatch path rather than inserting assignments directly:
 
@@ -1152,22 +1080,27 @@ Duplicate active offers per order = 0
 Capacity counter mismatches = 0
 ```
 
-Report p50/p95/p99 READY-to-assignment latency, offer response latency, queue wait, total assignments, expired offers, no-candidate sessions, and error rate.
+`scripts/simulator.py` does this and reports orders delivered, orders given to two riders, the most orders one rider held, the times from ready to offered and to assigned, offers ignored, and request times.
 
 ## 24. Configuration reference
 
-| Variable | Proposed default | Notes |
+| Variable | Default | Notes |
 |---|---:|---|
 | `DISPATCH_INITIAL_RADIUS_M` | `3000` | Initial candidate radius; configurable assumption |
 | `DISPATCH_MAX_RADIUS_M` | `8000` | Maximum expansion radius; configurable assumption |
-| `DISPATCH_RADIUS_EXPANSION_FACTOR` | `1.5` | Example deterministic expansion factor |
+| `DISPATCH_RADIUS_EXPANSION_FACTOR` | `1.5` | Growth of the radius at each step |
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | `30` | Required by problem statement |
 | `RIDER_OFFLINE_SECONDS` | `60` | Required by problem statement |
 | `DISPATCH_NO_CANDIDATE_RETRY_SECONDS` | `5` | Retry interval; tune in tests |
-| `DISPATCH_CANDIDATE_BATCH_SIZE` | `100` | Proposed initial batch size |
-| `DISPATCH_MAX_TASK_RETRIES` | `8` | Proposed bounded infrastructure retry count |
-| `DISPATCH_RETRY_BASE_SECONDS` | `1` | Proposed backoff base |
-| `DISPATCH_RETRY_MAX_SECONDS` | `60` | Proposed backoff cap |
+| `DISPATCH_CANDIDATE_BATCH_SIZE` | `100` | Batch size |
+| `DISPATCH_MAX_TASK_RETRIES` | `8` | Bounded infrastructure retry count |
+| `DISPATCH_RETRY_BASE_SECONDS` | `1` | Backoff base |
+| `DISPATCH_RETRY_MAX_SECONDS` | `60` | Backoff cap |
+| `DISPATCH_BATCHING_ENABLED` | `true` | Two orders on one route |
+| `DISPATCH_BATCH_MAX_DETOUR_M` | `1000` | Extra travel allowed for the later customer |
+| `DISPATCH_SURGE_ENABLED` | `true` | Wider search when riders are short |
+| `DISPATCH_SURGE_MIN_WAITING` | `5` | Waiting orders that can start a surge |
+| `DISPATCH_SURGE_MAX_RADIUS_M` | `12000` | Maximum radius during a surge |
 
 All durations and radii must be validated at application startup. Values mandated by the evaluator must not be accidentally overridden in the deployment environment.
 
@@ -1182,7 +1115,7 @@ All durations and radii must be validated at application startup. Values mandate
 | Capacity reservation | Counter changes on acceptance; pending offers counted when offering | Avoids piling a burst onto the nearest rider; rechecked atomically |
 | Capacity counter | Transactionally maintained denormalized counter | Fast eligibility check with assignment history retained |
 | Worker delivery | At-least-once with idempotent handlers | Realistic queue reliability model |
-| Timeout scheduling | Delayed task plus database sweeper | Fast normal path and reliable recovery |
+| Timeout scheduling | Database sweeper every second | Simple, fast enough, and survives restarts |
 | Candidate retry | Once per search round, again in later rounds | Tries everyone nearby first without permanently stranding an order |
 | No-candidate handling | `EXHAUSTED` plus scheduled retry/radius expansion | READY order remains recoverable |
 | Isolation | READ COMMITTED plus explicit locks/constraints | Targeted concurrency control without global serializable overhead |
@@ -1192,86 +1125,8 @@ All durations and radii must be validated at application startup. Values mandate
 - An unanswered offer blocks one of the rider's slots until it expires, so a rider who ignores offers receives fewer of them for up to 30 seconds. This is preferable to stacking more orders behind an unresponsive rider.
 - A rider who ignored an order can be offered it again once every other nearby rider has been tried.
 - Redis GEO and the last-seen index are snapshots. A rider may move or go offline immediately after discovery. The short offer window and fresh-ping rule reduce this risk; the database still protects all assignment invariants.
-- Sequential offers can increase dispatch latency when riders do not respond. The 30-second wait is specified by the problem. Push notification delivery can improve response time but cannot alter the expiry rule.
-- Straight-line pickup proximity does not equal road travel time. V1 ranks by geographic distance; route-aware assignment is a future enhancement.
-
-## 26. Implementation checklist
-
-### Dispatch trigger and queue
-
-- [ ] READY transaction creates one `dispatch_sessions` row in `SEARCHING`.
-- [ ] READY transaction inserts `ORDER_READY` outbox event.
-- [ ] Outbox publisher sends event to Celery/Redis.
-- [ ] Worker reloads authoritative database state.
-- [ ] Duplicate queue jobs are harmless.
-
-### Candidate discovery
-
-- [ ] Query Redis GEO using restaurant pickup coordinates.
-- [ ] Filter candidates by 60-second last-seen freshness.
-- [ ] Sort nearest-first and apply deterministic tie-break.
-- [ ] Filter disabled, non-accepting, and full riders using PostgreSQL.
-- [ ] Exclude riders already offered this order in the current search round.
-- [ ] Revalidate candidate state in the offer-creation transaction.
-
-### Offers
-
-- [ ] Create no more than one pending offer per order.
-- [ ] Persist sequence, distance, offered time, and database expiry time.
-- [ ] Expose pending offers through exact required GET response shape.
-- [ ] Schedule a 30-second timeout wake-up.
-- [ ] Run periodic expired-offer sweeper.
-- [ ] Move to the next eligible rider after rejection or expiry.
-- [ ] Preserve offer history.
-
-### Acceptance and capacity
-
-- [ ] Verify JWT role and path rider identity.
-- [ ] Verify offer ownership.
-- [ ] Lock order, session, offer, then rider.
-- [ ] Check offer status and database-time expiry.
-- [ ] Check order READY and no active assignment.
-- [ ] Check rider enabled/accepting state.
-- [ ] Check capacity under rider row lock.
-- [ ] Insert assignment, increment capacity, accept offer, and set session ASSIGNED in one transaction.
-- [ ] Emit assignment event through outbox.
-- [ ] Reject late, duplicate, and over-capacity acceptance.
-
-### Release and recovery
-
-- [ ] Pickup changes assignment from ASSIGNED to PICKED_UP without releasing capacity.
-- [ ] Delivery changes assignment to COMPLETED and releases capacity once.
-- [ ] Valid pre-pickup cancellation closes offer/session and releases assignment capacity once.
-- [ ] Expired sessions and offers are recovered by sweepers.
-- [ ] Rider counter reconciliation is implemented and observable.
-- [ ] READY orders without valid dispatch sessions are detected.
-
-### Testing and observability
-
-- [ ] Unit tests cover candidate filtering and state transitions.
-- [ ] Integration tests use real PostgreSQL and Redis.
-- [ ] Concurrency tests cover all scenarios in Section 23.3.
-- [ ] 100-rider / 300-order evaluation load is executed.
-- [ ] Metrics and structured logs are available without high-cardinality labels.
-
-## 27. Completion criteria
-
-The dispatch subsystem is ready for evaluation when:
-
-1. An order becoming `READY` durably schedules asynchronous dispatch and the HTTP request does not wait for rider selection.
-2. The nearest fresh, eligible rider not yet tried this round is offered the order first.
-3. No order has more than one pending offer or more than one active assignment.
-4. Offers expire after 30 seconds according to PostgreSQL time.
-5. A rider cannot accept an expired, cancelled, previously consumed, or another rider's offer.
-6. Rider capacity is never exceeded under concurrent acceptance requests.
-7. Assignment creation and capacity increment are atomic.
-8. Delivery/cancellation releases capacity exactly once.
-9. Duplicate queue deliveries and worker restarts do not create duplicate offers or assignments.
-10. Redis or queue outages delay dispatch safely rather than producing an unsafe assignment.
-11. The required GET offers and POST accept endpoints match the documented authentication and response contracts.
-12. The concurrency suite and evaluator-style load test report zero double assignments and zero capacity violations.
-
----
+- Sequential offers can increase dispatch latency when riders do not respond. The 30-second wait is specified by the problem.
+- Straight-line pickup proximity does not equal road travel time. V1 ranks by geographic distance; it does not use road routes.
 
 ## Appendix A. Dispatch invariants at a glance
 
@@ -1300,7 +1155,7 @@ We lock the order row during acceptance, validate that no active assignment exis
 
 ### What happens when a rider accepts after the timeout?
 
-The acceptance transaction checks that the offer is still `PENDING` and `expires_at > clock_timestamp()` using PostgreSQL time. If the deadline has passed, the acceptance returns a conflict and does not create an assignment or consume capacity. The expiry worker/sweeper marks the offer `EXPIRED` and triggers the next candidate.
+The acceptance transaction checks that the offer is still `PENDING` and `expires_at > clock_timestamp()` using PostgreSQL time. If the deadline has passed, the acceptance returns a conflict and does not create an assignment or consume capacity. The late request itself, or the sweeper if it came first, marks the offer `EXPIRED` and restarts the search.
 
 ### How do you prevent a rider from exceeding capacity?
 

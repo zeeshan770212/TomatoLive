@@ -17,7 +17,7 @@
 
 ## 1. Purpose
 
-This document defines how Tomato Live is built, configured, started, tested, deployed, observed, recovered, and handed over. It turns the preceding logical and detailed designs into an operational plan that can be implemented and demonstrated.
+This document defines how Tomato Live is built, configured, started, tested, deployed, observed, recovered, and handed over. It covers the running system; Documents 01 to 06 cover the design.
 
 It covers:
 
@@ -32,7 +32,7 @@ It covers:
 - Metrics, structured logs, alerts, and runbooks.
 - Backup, restore, recovery, and release-readiness procedures.
 
-This is a practical single-city assignment deployment, not a claim that a five-container Compose stack is a highly available production platform. Production hardening and managed infrastructure are called out separately.
+This is a practical single-city assignment deployment, not a claim that a single-server Compose stack is a highly available production platform. Production hardening and managed infrastructure are called out separately.
 
 ## 2. Operational goals
 
@@ -69,7 +69,7 @@ The deployment and test strategy must prove the system can:
 - Managed cloud database provisioning or Terraform.
 - Full blue/green deployment automation.
 - Real card processing or custody of payment credentials.
-- Push-notification provider integration unless time permits.
+- Push notifications.
 - Route optimization beyond two orders, and surge pricing.
 - Long-term GPS trajectory storage.
 - Guaranteed replay of every transient GPS event.
@@ -80,16 +80,18 @@ These can be introduced later without changing the core API and business invaria
 
 ### 4.1 Containers and responsibilities
 
-The initial Compose deployment contains five long-running services plus a one-shot migration job.
+Compose runs six long-running services plus a one-shot migration job. On a public server, `docker-compose.server.yml` adds `caddy` and leaves out `mailpit`.
 
 | Service | Process | Responsibility | Persistent state |
 |---|---|---|---|
 | `api` | Uvicorn + FastAPI | REST APIs, webhook endpoint, SSE gateway, `/docs` | None locally; business state is in PostgreSQL/Redis |
-| `worker` | Celery worker | Dispatch, delayed offer expiry, outbox publication, retries, recovery tasks | None locally |
-| `scheduler` | Celery Beat | Periodic sweeps and maintenance scheduling | Beat schedule state should use a persistent volume or database scheduler if required |
+| `worker` | Celery worker | Dispatch, offer expiry, outbox publication, order timeouts, refunds, and other scheduled work | None locally |
+| `scheduler` | Celery Beat | Periodic sweeps and maintenance scheduling | None that matters; its schedule file is in `/tmp` |
 | `migrate` | Alembic CLI | Applies schema migrations before application rollout | None |
 | `postgres` | PostgreSQL | Authoritative relational business state | `postgres_data` volume |
-| `redis` | Redis | GEO, last-seen, metadata, Celery broker/backend, Pub/Sub | `redis_data` volume for local/evaluation persistence configuration |
+| `redis` | Redis | GEO, last-seen, metadata, Celery broker, Pub/Sub, rate limits, map cache | `redis_data` volume for local/evaluation persistence configuration |
+| `mailpit` | Mailpit | Local inbox that shows every email and delivers none (local only) | None |
+| `caddy` | Caddy | HTTPS in front of the API (public server only) | Certificates |
 
 The API, worker, scheduler, and migration job use the same application image. Their entry commands differ.
 
@@ -98,7 +100,7 @@ The API, worker, scheduler, and migration job use the same application image. Th
 ```mermaid
 flowchart TB
     Clients[Customer, restaurant, rider, admin, evaluator]
-    Provider[Mock payment provider / test signer]
+    Provider[Razorpay in test mode, or the mock provider]
     subgraph Compose[Docker Compose network]
         API[api: FastAPI + Uvicorn]
         Worker[worker: Celery]
@@ -110,7 +112,6 @@ flowchart TB
         API --> Redis
         Worker --> PG
         Worker --> Redis
-        Beat --> PG
         Beat --> Redis
         Migration --> PG
     end
@@ -120,7 +121,7 @@ flowchart TB
 
 ### 4.3 One image, multiple processes
 
-The API and worker must not contain separate copies of business logic. They import the same services and repositories, but invoke them in different runtime contexts.
+The API and worker must not contain separate copies of business logic. They import the same service functions, but invoke them in different runtime contexts.
 
 Example process commands:
 
@@ -129,16 +130,16 @@ Example process commands:
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # Celery worker
-celery -A app.workers.celery_app:celery_app worker --loglevel=INFO
+celery -A app.workers.celery_app:celery_app worker -Q dispatch,maintenance --concurrency 4
 
 # Scheduler
-celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
+celery -A app.workers.celery_app:celery_app beat --schedule /tmp/celerybeat-schedule
 
 # One-shot migration
 alembic upgrade head
 ```
 
-The exact Celery application import path must match the final package structure. Keep it in one configuration place and use that same path in Compose, developer commands, and CI.
+The worker must name both queues. Without `-Q` it reads only `maintenance`, and no rider is searched for.
 
 ### 4.4 Process isolation and concurrency settings
 
@@ -152,32 +153,30 @@ The exact Celery application import path must match the final package structure.
 
 ## 5. Technology and version policy
 
-Initial implementation baseline:
+Exact package versions are in `requirements.lock`:
 
-| Concern | Technology | Baseline |
+| Concern | Technology | Version |
 |---|---|---|
-| Language | Python | Supported stable Python 3.12+ runtime; pin exact patch/base image in implementation |
-| HTTP framework | FastAPI | Pin compatible release in lock/requirements file |
-| ASGI server | Uvicorn | Pin version |
-| Request/domain schemas | Pydantic | v2 |
-| ORM / SQL toolkit | SQLAlchemy | 2.x |
-| Migrations | Alembic | Compatible with SQLAlchemy 2.x |
-| Database | PostgreSQL | 17 in initial Compose example |
-| Redis client | redis-py | Pin version; use asyncio client for async SSE Pub/Sub paths where appropriate |
-| Background jobs | Celery | Pin version |
-| Broker | Redis | 7 in initial Compose example |
-| Tests | pytest | Pin version |
-| HTTP test client | FastAPI TestClient / HTTPX | Pin compatible versions |
-| Formatting / lint | Ruff | Pin version |
+| Language | Python | 3.12 (`python:3.12-slim`) |
+| HTTP framework, server | FastAPI, Uvicorn | Pinned in the lock file |
+| Request schemas | Pydantic | 2 |
+| Database access, migrations | SQLAlchemy, Alembic | SQLAlchemy 2 |
+| Database | PostgreSQL | 17 (`postgres:17-alpine`) |
+| Redis | Redis server, redis-py | 7.4 (`redis:7.4-alpine`) |
+| Background jobs | Celery, with Redis as broker | Pinned in the lock file |
+| Web apps | React, TypeScript, Vite | Pinned in `web/package-lock.json` |
+| Tests | pytest, HTTPX | Pinned in `requirements-dev.lock` |
+| Lint, format, types | Ruff, mypy | Pinned in `requirements-dev.lock` |
+| Containers | Docker Engine, Compose v2 | |
 | Containers | Docker Engine + Compose v2 | Use Compose Specification |
 
-The exact patch versions belong in the dependency lock file and image tags. Avoid unbounded dependencies such as `fastapi>=...` in a final reproducible build. CI and evaluation should build from the same pinned dependency set.
+The lock files pin every Python package. Image tags pin the major or minor version. CI and the server install the same locked packages.
 
 ### 5.1 Database access model
 
-Use SQLAlchemy 2.x with explicit repository and unit-of-work boundaries. A straightforward first implementation can use synchronous sessions for ordinary FastAPI `def` endpoints and Celery tasks, with async Redis handling in the SSE generator. If async database access is selected instead, the API and worker session lifecycle must be designed explicitly; do not mix sync and async sessions casually.
+Database access is synchronous SQLAlchemy 2. Service functions own their transactions through `transaction()` and `run_in_transaction()`. Only the live-tracking hub uses the asynchronous Redis client.
 
-Regardless of session style:
+In every process:
 
 - One request/task owns its own session.
 - Sessions are not shared across concurrent requests or tasks.
@@ -187,49 +186,30 @@ Regardless of session style:
 
 ## 6. Repository and build layout
 
-The proposed repository layout is:
-
 ```text
-tomato-live/
+TomatoLive/
 ├── app/
-│   ├── main.py
-│   ├── config.py
-│   ├── errors.py
-│   ├── models.py
-│   ├── observability.py
-│   ├── api/               # health checks, shared field types
-│   ├── modules/           # auth, catalog, orders, payments, locations, evaluation;
-│   │                      # dispatch, tracking, support to come
-│   ├── infrastructure/    # database, locks, outbox, redis
-│   └── workers/
+│   ├── main.py, config.py, errors.py, models.py, observability.py
+│   ├── api/               # health, metrics, web pages, shared field types
+│   ├── modules/           # auth, customers, onboarding, staff, catalog, pricing, orders, payments,
+│   │                      # locations, places, dispatch, tracking, support, operations, evaluation
+│   ├── infrastructure/    # database, locks, outbox, redis, limits, email
+│   └── workers/           # Celery app, tasks, outbox publisher
+├── web/                   # customer, restaurant, rider, and staff apps
 ├── migrations/
-│   ├── env.py
-│   └── versions/
-├── tests/
-│   ├── unit/
-│   ├── integration/
-│   ├── contract/
-│   ├── concurrency/
-│   ├── e2e/
-│   └── load/
-├── scripts/
-│   ├── simulator.py
-│   ├── wait_for_dependencies.py
-│   └── generate_test_signature.py
-├── docs/                  # numbered design documents, flat
+├── tests/                 # unit/ needs no services; integration/ needs PostgreSQL and Redis
+├── scripts/simulator.py
+├── deploy/                # server setup, HTTPS, backups
+├── docs/
+├── .github/workflows/ci.yml
 ├── Dockerfile
-├── docker-compose.yml
-├── docker-compose.test.yml
-├── pyproject.toml
-├── requirements.lock
-├── alembic.ini
-├── .env.example
-├── .dockerignore
-├── .gitignore
+├── docker-compose.yml, docker-compose.server.yml, docker-compose.test.yml
+├── requirements.lock, requirements-dev.lock
+├── ARCHITECTURE.md
 └── README.md
 ```
 
-The actual module filenames can evolve, but API routes must remain thin and business rules must stay in module services. Tests should be grouped by behaviour and infrastructure dependency, not just by source filename.
+API routes are thin; business rules live in the modules.
 
 ## 7. Configuration contract
 
@@ -245,20 +225,20 @@ The actual module filenames can evolve, but API routes must remain thin and busi
 
 ### 7.2 Canonical environment variables
 
-The following are the initial configuration contract. Values are defaults for local development unless otherwise noted.
+These are all the settings of the application. Values are defaults for local development unless otherwise noted.
 
 | Variable | Example / default | Required | Purpose |
 |---|---|---:|---|
 | `APP_ENV` | `development` | Yes | `development`, `test`, `evaluation`, or `production` |
-| `APP_HOST` | `0.0.0.0` | No | API bind address inside container |
-| `APP_PORT` | `8000` | No | API port |
+| `APP_HOST` | `0.0.0.0` | No | Not used: the image always listens on `0.0.0.0` |
+| `APP_PORT` | `8000` | No | Port that Compose publishes; the container always listens on 8000 |
 | `SERVICE_NAME` | `api` | No | Process identity in logs and metrics: `api`, `worker`, `scheduler`, or `migrate` |
 | `DATABASE_URL` | `postgresql://tomato:tomato@postgres:5432/tomato_live` | Yes | PostgreSQL connection |
 | `DATABASE_POOL_SIZE` | `10` | No | Base SQLAlchemy pool size per process; tune against total process count |
 | `DATABASE_MAX_OVERFLOW` | `10` | No | Temporary connections above pool size |
 | `REDIS_URL` | `redis://redis:6379/0` | Yes | Redis data-plane connection for GEO, metadata and Pub/Sub |
 | `CELERY_BROKER_URL` | `redis://redis:6379/1` | Yes | Celery broker; separate logical DB for key namespace isolation |
-| `CELERY_RESULT_BACKEND` | `redis://redis:6379/2` | No | Task result backend; omit/disable if task results are not needed |
+| `CELERY_RESULT_BACKEND` | empty | No | Not needed: task results are not used |
 | `JWT_SECRET_KEY` | `replace-with-a-secure-secret` | Yes | JWT signing secret; generate a high-entropy value outside source control |
 | `JWT_ALGORITHM` | `HS256` | No | JWT signing algorithm |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | No | Access token lifetime |
@@ -267,7 +247,7 @@ The following are the initial configuration contract. Values are defaults for lo
 | `EMAIL_PROVIDER` | `log` | Production: `smtp` | `smtp`, or `log` to write emails, codes included, to the log |
 | `PUBLIC_URL` | `http://localhost:8000` | No | The address people open, without a path; Google sends them back to it |
 | `GOOGLE_CLIENT_ID` | empty | No | Turns on sign-in with Google, together with the secret |
-| `GOOGLE_CLIENT_SECRET` | empty | Yes | From the same OAuth client in Google Cloud |
+| `GOOGLE_CLIENT_SECRET` | empty | With the ID | From the same OAuth client in Google Cloud |
 | `GOOGLE_ISSUER_URL` | `https://accounts.google.com` | No | Changed only to test against a stand-in |
 | `EMAIL_FROM` | `Tomato Live <hello@tomato-live.invalid>` | No | Sender of every email |
 | `SMTP_HOST` | `localhost` | With `smtp` | Mail server; Compose uses its local inbox, `mailpit` |
@@ -279,8 +259,8 @@ The following are the initial configuration contract. Values are defaults for lo
 | `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | Yes for evaluation | Exact test secret required by the assignment |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | `300` | No | Accepted webhook timestamp window |
 | `RAZORPAY_KEY_ID` | empty | No | Turns on Razorpay, together with the secret. Only test keys (`rzp_test_...`) are accepted |
-| `RAZORPAY_KEY_SECRET` | empty | Yes | Signs in to Razorpay's API and checks payments that the browser reports |
-| `RAZORPAY_WEBHOOK_SECRET` | empty | Yes | Checks Razorpay's events; without it the worker asks Razorpay instead |
+| `RAZORPAY_KEY_SECRET` | empty | With the key ID | Signs in to Razorpay's API and checks payments that the browser reports |
+| `RAZORPAY_WEBHOOK_SECRET` | empty | No | Checks Razorpay's events; without it the worker asks Razorpay instead |
 | `RAZORPAY_API_URL` | `https://api.razorpay.com/v1` | No | Changed only to test against a stand-in |
 | `ENABLE_EVAL_ENDPOINTS` | `false` normally; `true` in evaluator deployment | Yes | Enables the exact `/api/eval/actors` hook |
 | `ENABLE_TEST_LOGINS` | `false` | No | The public logins listed in the README; refused in production |
@@ -353,6 +333,7 @@ APP_ENV=evaluation
 ENABLE_EVAL_ENDPOINTS=true
 PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test
 DISPATCH_OFFER_TIMEOUT_SECONDS=30
+JWT_SECRET_KEY=<openssl rand -hex 32>
 RIDER_OFFLINE_SECONDS=60
 ```
 
@@ -369,78 +350,25 @@ The actor endpoint must create exactly the number of records requested or return
 
 ## 8. Docker build design
 
-### 8.1 Dockerfile requirements
+### 8.1 How the image is built
 
-The application image should:
+The `Dockerfile` has two stages. Node builds the web apps, then a Python image installs the locked packages and
+copies the application, the migrations, and the built web files.
 
-- Use a pinned Python base image.
-- Install pinned dependencies from the lock file.
-- Copy only required source and migration files.
-- Run as a non-root user.
-- Set a deterministic working directory.
-- Avoid copying `.env`, `.git`, virtual environments, test caches, and local data.
-- Use exec-form `CMD`/`ENTRYPOINT` so SIGTERM reaches Uvicorn/Celery correctly.
-- Keep the image identical for API, worker, scheduler, and migration processes.
+- It runs as a user without root rights.
+- `.env`, `.git`, tests, documents, and caches are not copied (`.dockerignore`).
+- The API, worker, scheduler, and migration job use this one image with different commands.
 
-Illustrative multi-stage pattern:
+### 8.2 Image tagging
 
-```dockerfile
-FROM python:3.12-slim AS base
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-WORKDIR /app
-
-# Install locked runtime dependencies in the build stage.
-COPY requirements.lock .
-RUN pip install --no-cache-dir -r requirements.lock
-
-COPY app ./app
-COPY migrations ./migrations
-COPY alembic.ini ./alembic.ini
-
-RUN useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
-USER appuser
-
-EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-```
-
-This is illustrative. The final build should use a builder stage if native dependencies make that useful, and should pin the base image by version or digest for reproducibility.
-
-### 8.2 `.dockerignore`
-
-At minimum exclude:
-
-```text
-.git
-.gitignore
-.env
-.env.*
-!.env.example
-.venv
-venv
-__pycache__
-.pytest_cache
-.mypy_cache
-.ruff_cache
-.coverage
-htmlcov
-*.pyc
-*.log
-postgres_data
-redis_data
-```
-
-### 8.3 Image tagging
-
-For local and evaluation deployments, build from the submitted commit. Tag images with the commit SHA in CI/release workflows. Do not rely only on mutable `latest` tags when reproducing a test failure.
+CI only checks that the image builds; it publishes nothing. A server builds its own image, `tomato-live:local`, from
+the checked-out commit.
 
 ## 9. Docker Compose design
 
 ### 9.1 Compose services
 
-The Compose file should define:
+The Compose file defines:
 
 - `postgres` with a named data volume and readiness check.
 - `redis` with persistence enabled for the local/evaluation deployment and readiness check.
@@ -448,6 +376,7 @@ The Compose file should define:
 - `api` started after dependencies are healthy and migration succeeds.
 - `worker` started after dependencies are healthy and migration succeeds.
 - `scheduler` started after dependencies are healthy and migration succeeds.
+- `mailpit`, a local inbox for emails.
 
 ### 9.2 Startup ordering
 
@@ -461,107 +390,24 @@ Redis healthy ──────┘
 
 `depends_on` without health conditions is not a readiness guarantee. Application clients must also use connection retry/backoff during startup and recover from transient disconnects.
 
-### 9.3 Illustrative Compose skeleton
+### 9.3 Compose files
 
-```yaml
-services:
-  postgres:
-    image: postgres:17
-    environment:
-      POSTGRES_DB: tomato_live
-      POSTGRES_USER: tomato
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tomato}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato_live"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+| File | For |
+|---|---|
+| `docker-compose.yml` | The whole stack |
+| `docker-compose.server.yml` | Added on a public server: Caddy, and no local inbox |
+| `docker-compose.test.yml` | A separate PostgreSQL and Redis for the integration tests |
 
-  redis:
-    image: redis:7
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  migrate:
-    build: .
-    env_file: .env
-    command: ["alembic", "upgrade", "head"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  api:
-    build: .
-    env_file: .env
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-    ports:
-      - "8000:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-
-  worker:
-    build: .
-    env_file: .env
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "--loglevel=INFO"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-
-  scheduler:
-    build: .
-    env_file: .env
-    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=INFO"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-
-volumes:
-  postgres_data:
-  redis_data:
-```
-
-The Compose file must be validated with `docker compose config`. It is acceptable to add resource limits and separate test profiles. Do not publish PostgreSQL or Redis ports to the host by default; add local-only port bindings through a development override if required.
+PostgreSQL and Redis are not published to the host.
 
 ### 9.4 Redis logical databases
 
-The proposed configuration separates Redis key namespaces by logical database:
+Two Redis databases keep the keys apart:
 
 - DB 0: location GEO/indexes, latest metadata, Pub/Sub data plane.
 - DB 1: Celery broker.
-- DB 2: optional Celery result backend.
 
 Redis Pub/Sub channels are not scoped by logical database in the same way ordinary keys are, so channel names must remain namespaced (`tracking:rider:*`, `tracking:order:*`). Logical DB separation is not a security boundary and all roles still share one Redis server in this topology.
-
-### 9.5 Compose profiles
-
-Optional profiles may be used for:
-
-- `test`: ephemeral test services and test runner.
-- `observability`: Prometheus/Grafana if a local dashboard is useful.
-- `tools`: one-off simulator or database inspection container.
-
-Do not make the core application require optional profiles to start.
 
 ## 10. Local development workflow
 
@@ -577,26 +423,16 @@ Do not make the core application require optional profiles to start.
 
 ```bash
 git clone <public-repository-url>
-cd tomato-live
+cd TomatoLive
 cp .env.example .env
 ```
 
 Edit `.env` for the local environment. Generate a unique local JWT secret. Keep the required evaluation webhook secret in the evaluation profile/configuration, not as a shared production secret.
 
-Build and start the stack:
+Build and start the stack. Migrations run by themselves before the application starts:
 
 ```bash
-docker compose build
-docker compose up -d postgres redis
-
-docker compose run --rm migrate
-docker compose up -d api worker scheduler
-```
-
-Alternatively, after the Compose dependency graph is fully configured:
-
-```bash
-docker compose up --build -d
+docker compose up --build --wait
 ```
 
 Verify:
@@ -626,7 +462,7 @@ docker compose logs -f worker
 docker compose ps
 
 # Rebuild application image
-docker compose build api worker scheduler
+docker compose build
 
 # Apply latest schema migrations
 docker compose run --rm migrate
@@ -640,11 +476,12 @@ docker compose down -v
 # Open a shell in API container
 docker compose exec api sh
 
-# Execute test suite in a test environment
-pytest -q
+# Run the tests against their own PostgreSQL and Redis
+docker compose -f docker-compose.test.yml up -d --wait
+pytest -n 4 tests
 ```
 
-The README must clearly label `down -v` as destructive because it removes local persisted database/Redis data.
+`down -v` deletes the local database and Redis data.
 
 ## 11. Database migrations and schema lifecycle
 
@@ -678,6 +515,11 @@ migrations/versions/
   0010_accounts_and_approvals.py
   0011_storefront.py
   0012_pricing.py
+  0013_waiting_orders.py
+  0014_google_sign_in.py
+  0015_gateway_payments.py
+  0016_handover_codes_and_messages.py
+  0017_batched_and_surge_offers.py
 ```
 
 This sequence is owned by Document 02. Avoid one giant migration that is hard to review.
@@ -686,24 +528,18 @@ This sequence is owned by Document 02. Avoid one giant migration that is hard to
 
 - Run migrations once as a release/one-shot job before starting new application processes.
 - Do not let every API replica independently run `alembic upgrade head` at startup.
-- Use a migration lock or deployment-level single-run guarantee if multiple deployment jobs could execute concurrently.
+- A PostgreSQL advisory lock makes simultaneous migration jobs run one at a time.
 - Back up production data before destructive or high-risk schema changes.
 - Prefer expand/migrate/contract changes for future zero-downtime deployments.
 
 ### 11.4 Migration validation in CI
 
-CI must:
-
-1. Start an empty PostgreSQL database.
-2. Run `alembic upgrade head`.
-3. Verify all expected tables and indexes exist.
-4. Run a second `alembic upgrade head` and verify it is a no-op.
-5. Run migration downgrade/upgrade tests for revisions where downgrade support is defined and safe.
-6. Run repository and integration tests against the migrated schema.
+The integration tests start from an empty PostgreSQL database and build it with the migrations, so every test runs on
+the migrated schema. `tests/integration/test_migrations.py` tests the migrations themselves.
 
 ### 11.5 Seed data
 
-Evaluation actors are created through the fixed evaluation endpoint. Do not require a developer-only seed script to create hidden assumptions for the evaluator. Optional local demo seed data must be explicitly separated from evaluation fixtures and safe to run more than once.
+Evaluation actors are created through the fixed evaluation endpoint. Do not require a developer-only seed script to create hidden assumptions for the evaluator. The public test logins are created separately, by `python -m app.modules.auth.test_logins`, which is safe to repeat.
 
 ## 12. Health checks and operational endpoints
 
@@ -726,11 +562,11 @@ Evaluation actors are created through the fixed evaluation endpoint. Do not requ
 
 Return a non-success status while a critical dependency is unavailable. The response should contain only safe status information, not connection strings or exception details.
 
-The worker and scheduler should have process/container health checks appropriate to their runtime. A running Celery process does not prove the queue is draining, so queue lag and task metrics must also be monitored.
+The health checks of the worker and scheduler look for a heartbeat that a scheduled task renews every 10 seconds. A running Celery process does not prove the queue is draining, so queue lag and task metrics are in `/metrics` as well.
 
 ### 12.3 Metrics endpoint
 
-If enabled, expose Prometheus-format metrics at `/metrics` on an internal interface or restrict it to trusted monitoring networks. Avoid exposing operational metrics publicly without a reason.
+Prometheus-format metrics are at `/metrics`. On a public server Caddy answers that path with 404, so only the server itself can read them.
 
 Metric labels must be bounded. Do not label metrics with order IDs, rider IDs, customer IDs, email addresses, tokens, or arbitrary exception text.
 
@@ -750,110 +586,22 @@ Health routes must never expose:
 
 Every push and pull request should run the same deterministic quality gates. The pipeline should catch syntax, style, typing, migration, contract, and correctness regressions before deployment.
 
-### 13.2 Proposed pipeline stages
+### 13.2 What runs
 
-```mermaid
-flowchart TD
-    A[Checkout] --> B[Install locked dependencies]
-    B --> C[Lint and format check]
-    C --> D[Type and static checks]
-    D --> E[Unit tests]
-    E --> F[Start PostgreSQL and Redis]
-    F --> G[Apply Alembic migrations]
-    G --> H[Integration and contract tests]
-    H --> I[Concurrency tests]
-    I --> J[Build Docker image]
-    J --> K[Compose smoke test]
-    K --> L[Publish artifact / release candidate]
-```
+`.github/workflows/ci.yml` runs two jobs in parallel on every push:
 
-### 13.3 Required CI checks
+| Job | Steps |
+|---|---|
+| `test` | Install locked packages, Ruff lint, Ruff format check, mypy, unit tests, integration tests on real PostgreSQL and Redis |
+| `image` | Build the Docker image |
 
-| Stage | Command / check | Failure policy |
-|---|---|---|
-| Dependency install | Install from pinned lock file | Fail on resolution/install error |
-| Formatting | `ruff format --check .` | Fail on formatting drift |
-| Lint | `ruff check .` | Fail on lint errors |
-| Type check | `mypy app` or selected strict modules | Fail on errors in configured scope |
-| Unit tests | `pytest tests/unit -q` | Fail on any failure |
-| Migration | `alembic upgrade head` against empty PostgreSQL | Fail on migration error |
-| Integration | `pytest tests/integration tests/contract -q` | Fail on any failure |
-| Concurrency | `pytest tests/concurrency -q` against PostgreSQL | Fail on invariant violation |
-| Image build | `docker build` | Fail on build error |
-| Compose smoke | Start stack, poll readiness, request `/docs` and fixed hooks | Fail if startup or endpoint check fails |
-| Coverage | Coverage report for critical domain modules | Enforce an agreed threshold after baseline is stable |
+### 13.3 Requirements for a change
 
-Do not make a high global coverage percentage the main correctness signal. Give extra attention to transaction services, state transitions, offer lifecycle, webhook verification, and capacity release.
-
-### 13.4 GitHub Actions outline
-
-A workflow may use GitHub Actions with PostgreSQL and Redis service containers. Keep workflow permissions minimal and pin third-party actions to maintained versions/SHAs as required by repository policy.
-
-Illustrative job outline:
-
-```yaml
-name: CI
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: tomato_test
-          POSTGRES_USER: tomato
-          POSTGRES_PASSWORD: tomato
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tomato -d tomato_test"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-      redis:
-        image: redis:7
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install -r requirements.lock
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: alembic upgrade head
-        env:
-          DATABASE_URL: postgresql://tomato:tomato@localhost:5432/tomato_test
-      - run: pytest -q
-        env:
-          APP_ENV: test
-          DATABASE_URL: postgresql://tomato:tomato@localhost:5432/tomato_test
-          REDIS_URL: redis://localhost:6379/0
-          CELERY_BROKER_URL: redis://localhost:6379/1
-          PAYMENT_WEBHOOK_SECRET: test-only-secret
-          JWT_SECRET_KEY: test-only-jwt-secret
-```
-
-This is a starting template, not a complete workflow. In the final implementation, pin action versions according to repository security policy, add test timeouts, collect reports, and split slow concurrency/load jobs from the fast unit-test job when appropriate.
-
-### 13.5 Pull request requirements
-
-- No failing required CI checks.
+- CI passes.
 - Database schema changes include Alembic migrations.
-- API contract changes update Document 06 and contract tests.
-- Dispatch invariant changes update Document 04 and concurrency tests.
-- New environment variables update settings, `.env.example`, Compose, and this document.
-- No committed secret, local database file, or generated credential.
-- Reviewer can reproduce the test result from the documented commands.
+- API changes update Document 06; dispatch changes update Document 04. Both come with integration tests.
+- New settings update `app/config.py`, `.env.example`, and Section 7.2, which a unit test compares.
+- No secret, local database file, or generated credential is committed.
 
 ## 14. Test environment architecture
 
@@ -868,7 +616,7 @@ Use actual PostgreSQL and Redis for integration tests. SQLite is not an acceptab
 - `SKIP LOCKED` behaviour.
 - Concurrent updates to rider capacity.
 
-Unit tests can mock repository interfaces for pure domain logic. The test suite must clearly distinguish mocked unit tests from infrastructure-backed tests.
+`tests/unit` covers pure logic without PostgreSQL or Redis. `tests/integration` needs both.
 
 ### 14.2 Isolation between tests
 
@@ -1000,7 +748,7 @@ The assignment-history model may retain cancelled/completed rows; the invariant 
 - Timestamp outside configured tolerance fails.
 - Replayed event ID is acknowledged without a second business mutation.
 - Same event ID with a different payload is logged/flagged as a conflict, not treated as a new payment.
-- Unknown order, wrong amount, wrong currency (if currency is in the contract), and unsupported event type are rejected safely.
+- Unknown order, wrong amount, and unsupported event type are rejected safely.
 - A successful payment event does not automatically move the order to `ACCEPTED`.
 - Payment processing and event deduplication commit atomically.
 
@@ -1110,167 +858,116 @@ The design uses these reference workloads:
 
 50,000 daily orders is an average volume indicator, not a peak load target. The evaluation burst and simulator are more useful for initial acceptance tests.
 
-### 17.2 Test phases
+### 17.2 What is measured
 
-1. **Smoke:** 5 riders, 10 orders, one restaurant.
-2. **Functional load:** 20 riders, 50 orders.
-3. **Required simulator:** 100 riders, 200 orders.
-4. **Evaluation burst:** 100 riders, 300 orders in 120 seconds.
-5. **Soak:** sustained location pings and a slower order-arrival rate over an agreed period.
-6. **Failure injection:** worker restart, Redis interruption, PostgreSQL connection interruption, and API restart during non-production tests.
+Load is tested with the simulator's profiles (Section 16.3). It reports request times, the times from ready to offered
+and from ready to assigned, and the time for a rider's ping to reach the customer.
 
-### 17.3 Performance measurements
+### 17.3 Criteria and results
 
-Collect:
-
-- API request latency by route (p50/p95/p99).
-- Dispatch queue wait time.
-- Time from READY commit to first offer.
-- Time from READY commit to successful assignment.
-- Offer response and expiry distribution.
-- Redis GEO candidate query latency.
-- Database transaction duration and lock wait time.
-- Database connection pool saturation.
-- Worker active tasks and queue depth.
-- Location ingestion latency and rejection rate.
-- SSE active connection count and disconnect rate.
-- CPU, memory, and container restart count.
-
-### 17.4 Performance acceptance criteria
-
-Mandatory correctness criteria:
+These must hold in every run:
 
 - Zero double assignments.
 - Zero rider capacity violations.
 - Zero expired offers accepted.
 - Zero duplicate payment mutations for the same provider event ID.
 - No illegal order state transitions.
-- No false success response when required persistence/publication fails.
 
-Latency/throughput criteria should be measured and documented. The brief says riders should be assigned within seconds, but does not specify an exact p95 threshold or an exact definition of when the timer begins. Use an initial target such as p95 READY-to-first-offer under 5 seconds under the stated evaluator load as an engineering target, not an official guaranteed evaluation threshold. Also report READY-to-accepted-assignment separately because rider response time is outside server control and a 30-second offer window may apply.
+The brief asks for riders within seconds but gives no exact limit. Measured results are in the README: with 300 orders
+in two minutes, 95 of 100 orders had a rider within 1.6 seconds on a laptop and 1.9 seconds on the live server. A rider
+who ignores an offer adds up to 30 seconds, which the server cannot shorten.
 
-### 17.5 Capacity and resource profiling
+### 17.4 Capacity
 
-- Record CPU and memory for API, worker, scheduler, PostgreSQL, and Redis separately.
-- Check total PostgreSQL connections across all processes: `pool_size × process_count + overflow` must remain within the database connection budget.
-- Increase worker concurrency gradually; more concurrency can increase lock contention and does not necessarily increase successful dispatch throughput.
-- Measure Redis memory under the expected number of riders and location metadata TTL.
-- Measure open SSE connections and per-connection memory.
-- Do not claim horizontal scalability from a single-host load test.
+- Each API process may use `DATABASE_POOL_SIZE + DATABASE_MAX_OVERFLOW` = 20 connections; PostgreSQL allows 200 in all.
+- More worker concurrency can increase lock contention without assigning riders faster.
+- A test on one server says nothing about running on several.
 
 ## 18. Observability design
 
 ### 18.1 Structured logs
 
-Emit JSON structured logs to stdout/stderr so Docker captures them. Recommended common fields:
+Emit JSON structured logs to stdout/stderr so Docker captures them. Fields:
 
 - `timestamp` in UTC ISO 8601.
 - `level`.
 - `service` (`api`, `worker`, `scheduler`, `migrate`).
-- `event` or stable event name.
-- `request_id` / correlation ID.
-- `order_id`, `rider_id`, `offer_id`, `payment_event_id` where relevant.
+- `event`, a fixed name, and `logger`.
+- `request_id` in the API, `task_id` in the worker.
+- IDs such as `order_id`, `rider_id`, and `offer_id` where relevant.
 - `duration_ms` where relevant.
-- `result` and bounded `reason_code`.
+- `outcome`, `reason`, or `code` where relevant.
 
 Do not log raw JWTs, passwords, payment signatures, webhook secrets, API keys, or full customer delivery addresses. Do not include raw GPS coordinates in normal operational logs.
 
-### 18.2 Required domain events in logs
+### 18.2 Events in logs
 
-Examples:
+| Area | Events |
+|---|---|
+| Requests | `http.request`, `http.unhandled_error`, `dependency.unavailable`, `rate_limit.unavailable` |
+| Events and jobs | `outbox.published`, `outbox.event_failed`, `dispatch.job_finished` |
+| Dispatch | `dispatch.offer_created`, `dispatch.offer_accepted`, `dispatch.offer_expired`, `dispatch.no_candidate`, `dispatch.assignment_conflict`, `dispatch.invariant_violated` |
+| Orders | `orders.timed_out` |
+| Riders and tracking | `rider.offline_detected`, `rider.location_failed`, `tracking.pubsub_disconnected`, `tracking.stream_failed` |
+| Payments | `payments.amount_mismatch`, `payments.confirmation_delayed`, `payments.refund_delayed`, `payments.check_failed`, `operations.refund_failed` |
+| Security | `security.webhook_event_conflict`, `security.payment_signature_invalid` |
+| AI support | `support.provider_failed`, `support.fallback` |
 
-```text
-order.created
-order.status_transitioned
-payment.webhook_verified
-payment.webhook_rejected
-payment.event_duplicate
-outbox.event_claimed
-outbox.event_published
-outbox.event_failed
-dispatch.job_started
-dispatch.offer_created
-dispatch.offer_expired
-dispatch.offer_accepted
-dispatch.no_candidate
-dispatch.assignment_conflict
-rider.location_accepted
-rider.location_rejected
-rider.offline_detected
-tracking.sse_connected
-tracking.sse_disconnected
-tracking.pubsub_reconnected
-support.tool_call_started
-support.tool_call_failed
-```
+Status changes are not logged as events; each is a row in `order_events`.
 
 ### 18.3 Metrics
 
-Use Prometheus-compatible counters, gauges, and histograms. Initial metrics include:
+Use Prometheus-compatible counters, gauges, and histograms. The metrics are:
 
 | Metric | Type | Primary purpose |
 |---|---|---|
 | `http_requests_total` | Counter | API request volume and result by route template/status |
 | `http_request_duration_seconds` | Histogram | API latency |
-| `orders_created_total` | Counter | Order volume |
-| `order_transition_total` | Counter | Lifecycle transitions |
 | `dispatch_assignment_latency_seconds` | Histogram | READY-to-assignment latency |
 | `dispatch_assignment_conflict_total` | Counter | Concurrency conflict outcomes |
 | `rider_location_updates_total` | Counter | Accepted location writes |
-| `rider_location_rejections_total` | Counter | Invalid/stale/unauthorized/throttled pings |
+| `rider_location_rejections_total` | Counter | Pings for another rider, out of order, or while Redis is down |
 | `riders_online_current` | Gauge | Freshly indexed rider count |
-| `riders_offline_total` | Counter | Offline transitions |
-| `rider_active_orders` | Gauge | Capacity usage |
 | `tracking_sse_connections_active` | Gauge | Open tracking streams |
 | `tracking_events_dropped_total` | Counter | Realtime backpressure drops |
 | `tracking_sse_disconnects_total` | Counter | Closed streams by reason |
 | `tracking_pubsub_reconnects_total` | Counter | Lost Pub/Sub connections |
-| `payment_webhook_invalid_total` | Counter | Invalid signature/timestamp events |
-| `payment_webhook_duplicate_total` | Counter | Duplicate events |
 | `outbox_pending_events` | Gauge | Pending publication backlog |
 | `outbox_failing_events` | Gauge | Pending events that have failed at least once |
 | `outbox_oldest_pending_seconds` | Gauge | Age of the oldest unpublished event |
 | `celery_queue_depth` | Gauge | Messages waiting in each queue |
-| `celery_tasks_failed_total` | Counter | Worker task failures |
+| `rider_location_write_duration_seconds` | Histogram | Time to store one ping |
+| `support_answers_total` | Counter | Support answers by the AI and by the template |
+| `ai_provider_requests_total` | Counter | Calls to the AI provider by outcome |
+| `app_info` | Gauge | Which service and environment is running |
 
 Backlog and online-rider gauges are measured by the API when `/metrics` is scraped, because worker processes expose no metrics endpoint. They read `NaN` when PostgreSQL or Redis cannot be reached. Worker outcomes are logged instead: `dispatch.offer_created`, `dispatch.offer_expired`, `dispatch.no_candidate`, `dispatch.job_finished`, and `dispatch.invariant_violated`.
 
-Use only bounded labels such as route template, HTTP status class, event type, and fixed reason codes. Do not use IDs or arbitrary exception messages as metric labels.
+Use only bounded labels such as route template, HTTP status code, event type, and fixed reason codes. Do not use IDs or arbitrary exception messages as metric labels.
 
 ### 18.4 Tracing
 
-Distributed tracing is optional for v1. If added, propagate trace/request context from HTTP requests to outbox events and Celery task headers. It must not become a prerequisite for correctness or operation.
+There is no distributed tracing. A request's log lines share its `request_id`, and a job's share its `task_id`.
 
-### 18.5 Operational dashboards
+### 18.5 Dashboards
 
-A minimal dashboard should show:
-
-- Request rate, latency, and error rate.
-- Orders by status.
-- READY orders awaiting assignment.
-- Dispatch queue depth and wait time.
-- Assignment latency and offer expiry rate.
-- Online riders and capacity utilization.
-- Location ping rate and stale rider count.
-- Active SSE connections and dropped events.
-- Webhook invalid/duplicate rate.
-- Outbox backlog and oldest pending event age.
-- Worker failure/retry count.
+No metrics dashboard is included. The staff page at `/ops` shows orders by status, riders online, capacity, expired
+offers, and restaurants short of riders. The rest is in `/metrics`.
 
 ## 19. Alerting and runbooks
 
-Thresholds should be tuned from baseline testing. Start with alerts for conditions that threaten correctness or cause customer-visible delay.
+No alerts are configured. These are the conditions to watch for, and what to do first.
 
-| Alert | Trigger condition | Initial response |
+| Condition | Where it shows | Initial response |
 |---|---|---|
 | Database unavailable | Readiness/database health fails | Check PostgreSQL container/service, disk, connection count, and credentials |
 | Redis unavailable | Redis health fails or API Redis errors rise | Check Redis process/memory/persistence; do not dispatch using stale cached locations |
 | Dispatch backlog | Oldest READY order or queue wait exceeds target | Check worker health, queue depth, DB locks, and candidate availability |
 | Outbox backlog | Oldest unpublished event exceeds threshold | Check publisher task, broker health, and failed event logs |
-| Rider supply shortage | No-candidate metric rises | Check rider ping freshness, online count, radius, and capacity |
-| Offer expiry spike | Expiry ratio increases | Check offer delivery/polling, rider availability, and expiry scheduler |
-| Capacity invariant mismatch | Counter differs from active assignments | Stop automatic repair; inspect assignment history and transaction logs |
-| Webhook invalid spike | Invalid signature/timestamp rate rises | Check provider/test signing, secret configuration, raw-body middleware, and possible abuse |
+| Rider supply shortage | Many `dispatch.no_candidate` log events, or a surge on `/ops` | Check rider ping freshness, online count, radius, and capacity |
+| Offer expiry spike | Many `dispatch.offer_expired` log events, or the count on `/ops` | Check offer delivery/polling, rider availability, and expiry scheduler |
+| Capacity invariant mismatch | `dispatch.invariant_violated` in the log | Stop automatic repair; inspect assignment history and transaction logs |
+| Webhook invalid spike | `401` answers for the webhook in `http_requests_total` | Check provider/test signing, secret configuration, raw-body middleware, and possible abuse |
 | SSE drop spike | Realtime event drops/reconnects rise | Check Redis Pub/Sub, subscriber cleanup, event buffers, and API resource use |
 | LLM provider outage | Support tool/provider failures rise | Keep order/dispatch APIs working; use controlled support fallback |
 
@@ -1282,8 +979,8 @@ Thresholds should be tuned from baseline testing. Start with alerts for conditio
 4. Check PostgreSQL connections, lock waits, deadlocks, and slow transactions.
 5. Check fresh online rider count and capacity utilization.
 6. Inspect the relevant dispatch session and offer history.
-7. Run the dispatch recovery task only after confirming it is idempotent.
-8. Do not manually write `assigned_rider_id` or increment rider capacity outside the assignment service transaction.
+7. The recovery task runs every second by itself. Check that `scheduler` and `worker` are healthy.
+8. Do not add `rider_assignments` rows by hand or change `active_order_count`.
 
 ### 19.2 Runbook: outbox backlog
 
@@ -1291,7 +988,7 @@ Thresholds should be tuned from baseline testing. Start with alerts for conditio
 2. Verify publisher task is running.
 3. Verify Redis broker availability.
 4. Inspect failed event attempts and error categories.
-5. Reclaim only expired publisher leases using the outbox repository's locking logic.
+5. Leases of a stopped publisher expire after 60 seconds and are taken over automatically.
 6. Republish with idempotent consumers.
 7. Verify the corresponding domain state is already committed before replaying an event.
 
@@ -1368,14 +1065,9 @@ Thresholds should be tuned from baseline testing. Start with alerts for conditio
 
 For local/evaluation use, named volumes preserve state across ordinary container restarts. This is not a backup.
 
-For production-like deployment:
-
-- Schedule database backups.
-- Enable point-in-time recovery where supported.
-- Define retention and access policies.
-- Encrypt backups at rest and in transit.
-- Test restore procedures periodically.
-- Back up before destructive schema changes.
+On a public server `deploy/setup.sh` schedules `deploy/backup.sh` every night. It keeps the last 14 dumps in `backups/`,
+on the same server and not encrypted. The restore command is at the top of the script. Copies elsewhere, encryption,
+and point-in-time recovery are not set up.
 
 ### 21.2 Redis
 
@@ -1406,21 +1098,19 @@ A restore test should:
 
 ### 22.1 Evaluation deployment
 
-1. Create the public repository after the assignment brief unlocks, as required by the problem statement.
-2. Push the complete source, migrations, tests, simulator, docs, Dockerfile, Compose file, and README.
-3. Configure the evaluation environment variables, including the required webhook secret and evaluation flag.
-4. Build the application image from the target commit.
-5. Start PostgreSQL and Redis and wait for health checks.
-6. Run `alembic upgrade head` once.
-7. Start API, worker, and scheduler processes.
-8. Verify `/health/live`, `/health/ready`, `/docs`, and `/openapi.json`.
-9. Run evaluator actor creation and a minimal order/payment/dispatch smoke test.
-10. Run the concurrency suite and simulator against the deployed target.
-11. Record the commit SHA and test report in the release notes or submission README.
+On a new Ubuntu server, with a web address that already points to it:
+
+```bash
+git clone https://github.com/zeeshan770212/TomatoLive.git && cd TomatoLive
+sudo deploy/setup.sh your-name.duckdns.org
+```
+
+The script installs Docker, creates the secrets, builds the image, runs the migrations, creates the test logins,
+schedules backups, and waits until the address answers over HTTPS. To update, run `git pull` and the script again.
 
 ### 22.2 Public hosting for evaluation
 
-The evaluators test a live deployment, so a local Compose stack is not enough. Host the same Compose stack on one small virtual machine (2 vCPU, 4 GB RAM is a reasonable start) behind a reverse proxy that terminates TLS, such as Caddy.
+The evaluators test a live deployment, so a local Compose stack is not enough. The same Compose stack runs on one virtual machine behind Caddy, which provides HTTPS. With 8 vCPUs it met the evaluators' load; with 2 it was correct but slow (see the README).
 
 The host must support:
 
@@ -1429,103 +1119,15 @@ The host must support:
 - persistent PostgreSQL storage;
 - public HTTPS access to the API only, with PostgreSQL and Redis kept private.
 
-Required settings are in Section 7.3. After deploying, run the smoke test and the 300-order simulator against the public URL, because local results do not show proxy or network problems. Put the URL in the README.
+Required settings are in Section 7.3. After deploying, run the smoke test and the 300-order simulator against the public URL, because local results do not show proxy or network problems.
 
 ### 22.3 Production-like deployment (future)
 
-A production deployment should replace Compose-managed stateful services with managed PostgreSQL and Redis, put the API behind a TLS-terminating reverse proxy/load balancer, use a secret manager, configure backups, and independently scale API and worker capacity. Database migrations remain a single release step.
+A production deployment should replace Compose-managed stateful services with managed PostgreSQL and Redis, put a load balancer in front of several API servers, use a secret manager, store backups elsewhere, and independently scale API and worker capacity. Database migrations remain a single release step.
 
 Do not claim that the local Compose topology provides high availability, automatic failover, or multi-zone durability.
 
-### 22.4 Release checklist
-
-- [ ] Public HTTPS URL is reachable and listed in the README.
-- [ ] SSE events arrive without delay through the public URL.
-
-- [ ] Public repository exists and contains no secrets.
-- [ ] README has clear setup, run, test, and simulator instructions.
-- [ ] `.env.example` matches the actual settings model.
-- [ ] Docker image builds reproducibly.
-- [ ] Compose config validates.
-- [ ] PostgreSQL and Redis health checks pass.
-- [ ] Alembic upgrades an empty database successfully.
-- [ ] API, worker, and scheduler start successfully.
-- [ ] `/docs` and `/openapi.json` are available.
-- [ ] Evaluation actor hook is enabled only in intended deployment.
-- [ ] Required webhook secret is set exactly for evaluation.
-- [ ] Exact API contract tests pass.
-- [ ] Concurrency tests pass against PostgreSQL.
-- [x] 200-order / 100-rider simulator completes and reports invariants.
-- [ ] 300-order / 100-rider dispatch stress scenario is run and reported.
-- [ ] No double assignments or rider capacity violations are observed.
-- [ ] No unexpected pending outbox backlog remains after the run.
-- [ ] Logs and metrics are sufficient to explain failed operations.
-- [ ] Submission commit SHA is recorded.
-
-## 23. README requirements
-
-The repository README is the evaluator's entry point. It should be concise but complete, with these sections:
-
-1. Project overview and feature list.
-2. Architecture diagram or link to `docs/01-system-architecture.md`.
-3. Technology stack.
-4. Prerequisites.
-5. Quick start using Docker Compose.
-6. Environment variable reference and evaluation settings.
-7. API documentation at `/docs`.
-8. Authentication and evaluation actor instructions.
-9. Payment webhook signing example.
-10. Dispatch lifecycle and concurrency guarantees.
-11. SSE tracking example and event names.
-12. Test commands and test categories.
-13. Simulator commands for 200/100 and 300/100 scenarios.
-14. Known assumptions and limitations, especially ETA approximation and mock payment provider.
-15. Design documents index.
-16. Troubleshooting and cleanup commands.
-
-Do not make the evaluator infer the correct sequence from source code. The README should get a clean environment from clone to working API using the documented commands.
-
-## 24. Operational acceptance checklist
-
-The deployment/operations design is considered implemented when:
-
-### Build and deployment
-
-- [ ] One application image runs API, worker, scheduler, and migrations through separate commands.
-- [ ] Compose starts PostgreSQL and Redis with health checks.
-- [ ] Migration runs once before application processes start.
-- [ ] API and worker retry transient dependency startup failures safely.
-- [ ] Containers run non-root where feasible.
-- [ ] Secrets are not committed or logged.
-
-### API and configuration
-
-- [ ] `/health/live` and `/health/ready` behave as documented.
-- [ ] `/docs` and `/openapi.json` are available.
-- [ ] Evaluation hooks are environment-gated.
-- [ ] The evaluator webhook secret is configured exactly in the evaluation environment.
-- [ ] Environment settings fail fast when mandatory values are missing or invalid.
-
-### Tests
-
-- [ ] Unit, integration, contract, and concurrency tests are separated and documented.
-- [ ] PostgreSQL-specific concurrency behaviour is tested on PostgreSQL.
-- [ ] Exact required test-hook shapes are asserted.
-- [ ] End-to-end order-to-delivery flow passes.
-- [x] Simulator supports both required workload profiles.
-- [ ] All business invariants are checked from persisted state after load tests.
-
-### Operations
-
-- [ ] Structured logs include correlation and domain identifiers without secrets.
-- [ ] Required metrics are exported with bounded labels.
-- [ ] Dispatch/outbox/worker backlog can be diagnosed.
-- [ ] Redis loss does not corrupt durable order/assignment state.
-- [ ] PostgreSQL loss fails critical mutations safely.
-- [ ] Runbooks cover the most important operational failures.
-- [ ] Backup/restore approach is documented for production-like operation.
-
-## 25. Decisions and trade-offs
+## 23. Decisions and trade-offs
 
 | Decision | Choice | Rationale | Trade-off |
 |---|---|---|---|
@@ -1537,34 +1139,5 @@ The deployment/operations design is considered implemented when:
 | Realtime event transport | Redis Pub/Sub + SSE | Simple fan-out for transient updates | Events are not durable; reconnect uses snapshot |
 | Metrics | Prometheus-compatible endpoint | Standard operational visibility | Must protect endpoint and control label cardinality |
 | AI CI testing | Fake deterministic tool provider | Reproducible and low cost | Live provider behaviour needs separate smoke test |
-
-## 26. Open items to finalize during implementation
-
-1. Exact pinned Python, FastAPI, SQLAlchemy, Alembic, Celery, Redis client, PostgreSQL, and Redis patch versions.
-2. Exact worker concurrency/prefetch/acknowledgement settings after load testing.
-3. Whether Celery result backend is needed; disable it if task results are not consumed.
-4. Exact test coverage threshold for critical transaction modules.
-5. Exact initial p95 assignment target after baseline load test.
-6. Whether Prometheus/Grafana are included in the final Compose profile or only `/metrics` is exposed.
-7. Whether the evaluation platform expects a specific health endpoint or only the API routes in Document 06.
-8. Exact simulator acceptance strategy and deterministic rider decision schedule.
-9. Whether production-like backup/restore steps need a cloud-specific runbook.
-
-These are implementation refinements. They do not change the required business invariants or exact evaluator API contracts.
-
-## 27. Final definition of done
-
-Document 07 is considered implemented when a reviewer can clone the repository, configure it, build and start the entire Compose stack, apply migrations, open `/docs`, create evaluator actors, exercise payment/order/dispatch/tracking, run the test suite, execute both simulator workloads, and inspect logs/metrics to verify the system's correctness.
-
-The final submission must demonstrate, not merely claim:
-
-- no duplicate active assignment per order;
-- no rider capacity overflow;
-- no acceptance after offer expiry;
-- idempotent order creation and payment webhook processing;
-- rider offline exclusion after 60 seconds;
-- authenticated realtime tracking;
-- AI answers grounded in backend tool results;
-- repeatable build, deployment, and test procedures.
 
 **End of Document 07 — Deployment, Testing & Operations Design.**

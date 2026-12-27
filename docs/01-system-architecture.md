@@ -7,7 +7,7 @@
 | Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | Backend architecture for the Tomato Live single-city delivery platform |
-| Related documents | `02-database-design.md`, `03-order-and-payment-lifecycle.md`, `04-dispatch-engine-and-concurrency.md`, `05-location-and-tracking.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md` |
+| Related documents | `02-database-design.md`, `03-order-and-payment-lifecycle.md`, `04-dispatch-engine-and-concurrency.md`, `05-location-and-tracking.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md`, `11-accounts-and-roles.md` |
 
 ## 1. Purpose
 
@@ -20,13 +20,13 @@ It establishes:
 - the ownership of persistent and ephemeral data;
 - the interaction between the API, background workers, PostgreSQL, Redis, and the real-time gateway;
 - the main reliability, concurrency, security, and observability principles;
-- the architectural assumptions that need to be carried into the detailed design documents.
+- the assumptions behind the detailed design documents.
 
-This is a logical and deployment architecture document. It does not replace the detailed database schema, endpoint-by-endpoint API specification, dispatch algorithm specification, or implementation plan. Those will be documented separately.
+This is a logical and deployment architecture document. It does not replace the detailed database schema, endpoint-by-endpoint API specification or dispatch algorithm specification. Those are in the other documents.
 
 ## 2. Problem context and system goals
 
-Tomato Live operates in one city and is expected to support approximately 50,000 orders per day. Riders send location pings approximately every five seconds. When a restaurant marks an order ready, the backend must identify nearby eligible riders and issue an offer. A rider has 30 seconds to accept an offer; if it expires or is declined, dispatch proceeds to the next candidate.
+Tomato Live operates in one city and is expected to support approximately 50,000 orders per day. Riders send location pings approximately every five seconds. When a restaurant marks an order ready, the backend must identify nearby eligible riders and issue an offer. A rider has 30 seconds to accept an offer; if it expires, or the rider can no longer take it, dispatch proceeds to the next candidate.
 
 The backend must preserve the following business guarantees:
 
@@ -58,7 +58,7 @@ The daily order average is not a sufficient capacity-planning value by itself. P
 
 ### 3.1 Modular monolith
 
-The initial implementation will use a **modular monolith**: one codebase with explicit domain modules and clear ownership boundaries. The API server, background worker, and scheduler will run as separate processes from the same application image.
+The implementation is a **modular monolith**: one codebase with explicit domain modules and clear ownership boundaries. The API server, background worker, and scheduler run as separate processes from the same application image.
 
 This approach is appropriate because the assignment permits one deployable with clear modules. It avoids introducing distributed-service complexity before it is needed, while still separating the runtime responsibilities that have different workload and failure characteristics.
 
@@ -171,13 +171,11 @@ flowchart TB
     Payments --> DB
     Riders --> DB
     Dispatch --> DB
-    Orders --> Redis
     Locations --> Redis
     Tracking --> Redis
     DB --> Outbox
     Outbox --> Broker
     Broker --> Worker
-    Scheduler --> DB
     Scheduler --> Broker
     Worker --> DB
     Worker --> Redis
@@ -215,7 +213,7 @@ Responsibilities:
 - expose the authenticated actor and role to route dependencies;
 - enforce role and resource ownership checks.
 
-Roles are `CUSTOMER`, `RESTAURANT`, `RIDER`, and `ADMIN`. The exact claims, token expiry, refresh strategy, and account-to-domain-entity relationships will be detailed in the security/API design.
+Roles are `CUSTOMER`, `RESTAURANT`, `RIDER`, and `ADMIN`. The exact claims, token expiry, refresh strategy, and account-to-domain-entity relationships are in Document 11.
 
 ### 6.3 Order module
 
@@ -237,7 +235,7 @@ The order module owns order lifecycle state. Payment status is maintained separa
 Responsibilities:
 
 - maintain payment records and payment status;
-- accept the mock provider's signed webhook;
+- accept signed webhooks from the mock provider and from Razorpay in test mode;
 - verify the exact raw-body HMAC signature and timestamp tolerance;
 - deduplicate provider event IDs;
 - verify order identity and amount before recording success;
@@ -246,6 +244,7 @@ Responsibilities:
 The payment module does not directly mark an order as restaurant-accepted. A successful payment makes the order eligible for restaurant acceptance; the restaurant performs that lifecycle transition.
 
 ### 6.5 Rider module
+There is no separate rider package: sign-up is in `onboarding`, approval in `staff`, offers and availability in `dispatch`.
 
 Responsibilities:
 
@@ -277,11 +276,11 @@ Responsibilities:
 - find nearby rider candidates using Redis GEO;
 - filter candidates using freshness and eligibility information;
 - issue sequential offers with a 30-second response window;
-- process acceptance, rejection, and expiry;
+- process acceptance and expiry;
 - atomically create assignments and consume rider capacity;
 - progress to the next candidate when an offer fails;
 - retry safely after transient infrastructure failures;
-- emit assignment and dispatch lifecycle events.
+- emit assignment events, and log each offer's lifecycle.
 
 PostgreSQL is authoritative for offer state, assignment state, and rider capacity. Redis search results are only candidate hints.
 
@@ -322,6 +321,12 @@ Responsibilities:
 
 The required response shape and route must be preserved exactly. Additional fields should only be added if the evaluator permits them.
 
+### 6.11 Other modules
+
+- `catalog`: restaurants, menus, photos, and opening hours; `pricing`: fees, tax, and coupons.
+- `customers`: saved addresses; `onboarding`: applications of restaurants and riders; `staff`: approvals, the team, and the audit log.
+- `places`: address search; `operations`: the staff overview and refunds.
+
 ## 7. Runtime and deployment architecture
 
 ### 7.1 Runtime processes
@@ -331,12 +336,12 @@ The initial deployment contains the following processes:
 | Process / container | Command responsibility | Main workload |
 |---|---|---|
 | API server | Run FastAPI / Uvicorn | REST requests and SSE connections |
-| Background worker | Run Celery worker | Dispatch jobs, offer expiry tasks, outbox-related tasks, retries |
-| Scheduler | Run Celery Beat or an equivalent scheduler | Periodic recovery sweeps and maintenance tasks |
+| Background worker | Run Celery worker | Dispatch jobs, offer expiry, order timeouts, refunds, payment checks, offline-rider sweeps, sign-in cleanup, outbox-related tasks, retries |
+| Scheduler | Run Celery Beat | Periodic recovery sweeps and maintenance tasks |
 | PostgreSQL | Database server | Durable business state and transactional coordination |
 | Redis | Redis server | GEO data, queue broker, ephemeral data and event distribution |
 
-All application processes may use the same application image and configuration schema, but should receive only the credentials and settings they need.
+All application processes use the same image and the same `.env` file.
 
 ### 7.2 Initial deployment diagram
 
@@ -352,14 +357,13 @@ flowchart TB
         API --> R
         W --> PG
         W --> R
-        S --> PG
         S --> R
     end
     Clients[Client applications] --> API
     Provider[Payment provider / test harness] --> API
 ```
 
-The Compose configuration is a development and evaluation deployment baseline, not a high-availability production topology. Production would normally use managed PostgreSQL and Redis, external secret management, process supervision, backups, TLS termination, and independent scaling.
+The same Compose file runs the live server. There, `docker-compose.server.yml` adds Caddy for HTTPS, and a backup runs every night. A one-time `migrate` job prepares the database first. This is one server, not a high-availability topology.
 
 ### 7.3 API and SSE connection capacity
 
@@ -392,24 +396,27 @@ Redis is used for:
 - Celery broker/queue data;
 - short-lived cache or coordination data where justified;
 - transient event fan-out to SSE processes;
-- rate-limit counters if rate limiting is implemented.
+- rate-limit counters.
 
 Redis data should be reconstructible or safely refreshed where possible. Redis state must not override a conflicting PostgreSQL assignment, payment, or order state.
 
-### 8.3 Suggested Redis data model
+### 8.3 Redis data model
 
-Initial logical key/index names:
+Key and channel names:
 
 | Key / structure | Purpose | Lifecycle |
 |---|---|---|
 | `riders:geo:city` | GEO index for fresh rider locations | Updated on each valid ping; stale members removed |
 | `riders:last_seen` | Sorted set of rider IDs by last-seen epoch | Updated on each valid ping; stale IDs swept |
-| `rider:location:{rider_id}` | Latest location metadata, if a separate hash/string is useful | Overwritten by a newer valid ping; short retention may be used |
-| `auth:active:{user_id}` | Cached account-enabled flag, so a GPS ping needs no PostgreSQL read | 30-second TTL; deleted when an account is disabled |
+| `rider:location:{rider_id}` | Latest position and optional details (a hash) | Overwritten by each newer ping; expires after 300 seconds |
+| `auth:active:{user_id}:{session_id}` | The rider's ID, or `0` if the account may not send pings | 30-second TTL, so disabling takes effect within 30 seconds |
 | Celery broker keys | Background job delivery | Managed by Celery and Redis configuration |
 | `tracking:rider:{rider_id}`, `tracking:order:{order_id}` | Transient Pub/Sub event distribution | No durable retention |
+| `limit:{scope}:{subject}:{window}` | Rate-limit counter | Expires with its window |
+| `road:2:{path}`, `place:{question}` | Cached road routes and address searches | Expire by themselves |
+| `worker:heartbeat` | Shows that the worker and scheduler run | Expires after 45 seconds |
 
-The exact Redis serialization, TTLs, connection pools, and database separation will be defined during implementation. Redis Pub/Sub channels are not a durable log and must not be treated as one.
+Application data uses Redis database 0 and Celery uses database 1.
 
 ### 8.4 Candidate data versus authoritative assignment data
 
@@ -424,7 +431,7 @@ The dispatch worker must validate the current durable eligibility and capacity i
 1. Customer calls `POST /api/orders` with an `Idempotency-Key` and JWT.
 2. API authenticates the customer and validates the order payload.
 3. Order service loads trusted menu prices, calculates the total, and computes a request fingerprint.
-4. In a PostgreSQL transaction, the service creates the order in `PLACED`, creates order-item snapshots, and stores the idempotency record.
+4. In a PostgreSQL transaction, the service creates the order in `PLACED`, creates order-item snapshots, a pending payment, an order event, and an outbox event, and stores the idempotency record.
 5. The API returns the order ID, status, and total. Payment remains `PENDING` until confirmed by the provider webhook.
 6. The mock payment provider sends `POST /api/payments/webhook` with the signed raw body.
 7. Payment service validates HMAC, timestamp, event uniqueness, order, and amount.
@@ -442,10 +449,10 @@ Payment success does not itself mean that the restaurant accepted the order.
 5. The outbox publisher sends the event to the Redis-backed queue and records successful publication.
 6. A dispatch worker consumes the event. Duplicate delivery is expected to be possible.
 7. Worker locks/validates the order and checks for an existing active assignment or unexpired pending offer.
-8. Worker queries Redis GEO for nearby rider candidates, then filters out stale, ineligible riders and those already tried in this search round.
+8. After trying riders who can add the order to their trip (Document 04, Section 8.8), the worker queries Redis GEO for nearby rider candidates, then filters out stale, ineligible riders and those already tried in this search round.
 9. Worker creates one pending offer with an expiry timestamp based on database time and triggers rider notification/offer visibility.
-10. If the rider accepts in time, the assignment transaction executes. If the offer expires or is rejected, the next candidate is considered.
-11. If no eligible candidates remain, the order remains unassigned and a controlled retry/escalation policy is applied.
+10. If the rider accepts in time, the assignment transaction executes. If the offer expires or cannot be accepted, the next candidate is considered.
+11. If no eligible candidates remain, the order remains unassigned and the search repeats every 5 seconds, and after 45 minutes the order is cancelled and refunded.
 
 The API request only performs the state transition and durable outbox write. Candidate search, offer progression, and timeout handling are asynchronous.
 
@@ -454,16 +461,16 @@ The API request only performs the state transition and durable outbox write. Can
 1. Rider calls `POST /api/riders/{id}/offers/{offerId}/accept` using the rider's JWT.
 2. API verifies the path rider ID matches the authenticated rider.
 3. Dispatch service starts a PostgreSQL transaction.
-4. It locks the order and offer, validates that the offer belongs to the rider, is pending, has not expired, and the order is still dispatchable.
+4. It locks the order, dispatch session, offer, any active assignment, and rider, validates that the offer belongs to the rider, is pending, has not expired, and the order is still dispatchable.
 5. It locks the rider row and checks `active_order_count < capacity`.
 6. It creates the active assignment, increments the rider's active-order count, marks the offer accepted, records events, and writes an outbox event.
-7. The transaction commits. If any invariant fails, the transaction rolls back and the API returns a stable conflict response.
+7. If the offer has expired or the rider cannot take it, the transaction closes the offer, restarts the search, and the API returns a conflict. Other refusals change nothing.
 
 A unique partial index on active assignments provides a final database-level guard against two active assignments for the same order. A capacity check and a locked rider counter protect rider capacity. All assignment creation and release paths must update the counter transactionally.
 
 ### 9.4 Offer expiry and reassignment
 
-The offer expiry timestamp in PostgreSQL is authoritative. A scheduled delayed task may trigger expiry near the deadline, but a periodic recovery sweeper must also find pending offers whose deadline has passed.
+A job that runs every second closes pending offers whose deadline has passed.
 
 Expiration uses a conditional state update so an offer that has already been accepted or rejected cannot later become expired. If expiry wins, the dispatch workflow moves to the next candidate not yet tried in the current search round. If acceptance wins, expiry does nothing.
 
@@ -512,9 +519,9 @@ Therefore:
 - state-changing operations use conditional updates and database constraints;
 - external side effects are not assumed to execute exactly once.
 
-### 10.3 Events that should use the outbox
+### 10.3 Events that use the outbox
 
-At minimum:
+They are:
 
 - `ORDER_CREATED` where downstream processing is required;
 - `PAYMENT_SUCCEEDED`;
@@ -523,7 +530,9 @@ At minimum:
 - `RIDER_ASSIGNED`;
 - `ORDER_PICKED_UP`;
 - `ORDER_DELIVERED`;
-- `ORDER_CANCELLED`.
+- `ORDER_CANCELLED`;
+- `DISPATCH_RETRY`;
+- `REFUND_REQUIRED`.
 
 High-frequency rider GPS pings should not each create a durable PostgreSQL outbox row in the initial design. They update Redis and publish transient tracking events directly.
 
@@ -564,7 +573,7 @@ Acceptance checks `status = PENDING` and `expires_at > database_current_time`. E
 
 ### 11.4 Lock ordering
 
-All operations that need multiple locks should follow one documented lock order to reduce deadlock risk. The initial acceptance path locks the order, then offer, then rider. Any competing path that touches these entities must follow a compatible ordering. The detailed dispatch design document will specify all paths, including cancellation and assignment release.
+Every transaction locks in this order: order, payment, dispatch session, offer, assignment, rider. `RowLocks` raises an error if code breaks it. Document 04, Section 16.2 has the details.
 
 ### 11.5 Pending offers count when offering, not when assigning
 
@@ -600,23 +609,21 @@ All API errors use a consistent structure, for example:
 {
   "error": {
     "code": "OFFER_EXPIRED",
-    "message": "This dispatch offer has expired",
-    "details": {
-      "offer_id": "offer_101"
-    }
+    "message": "This offer has expired",
+    "request_id": "<request-id>"
   }
 }
 ```
 
-HTTP status codes and machine-readable error codes will be specified centrally and used consistently by all modules.
+HTTP status codes and machine-readable error codes are defined centrally (Document 06, Section 6) and used consistently by all modules.
 
 ## 13. Security architecture
 
 ### 13.1 User authentication
 
 - Use signed JWT access tokens with explicit expiry.
-- Store only password hashes; use Argon2id or bcrypt with appropriate parameters.
-- Validate issuer/audience where configured and restrict accepted signing algorithms.
+- Store only password hashes; use Argon2id with appropriate parameters.
+- Accept only the configured signing algorithm, and require the subject, role, issue time, and expiry.
 - Keep signing secrets outside source control.
 
 ### 13.2 Resource authorization
@@ -665,7 +672,7 @@ SSE is selected over WebSockets because the required primary flow is server-to-c
 
 ### 14.2 Event types
 
-Initial event types:
+Event types:
 
 - `snapshot`: full current tracking state at connection/reconnection;
 - `location`: latest rider coordinates and observation time;
@@ -681,9 +688,9 @@ Connection lifecycle must include authorization, heartbeat handling, disconnect 
 
 ### 14.4 ETA scope
 
-Initial ETA is an estimate, not guaranteed navigation guidance. The initial implementation may calculate straight-line distance using Haversine and apply a configurable road-distance multiplier and average speed. The exact method, bounds, update frequency, and caveats will be detailed in the location/tracking design.
-
-A future road-routing provider can be hidden behind an ETA/routing interface without changing the external tracking contract.
+The ETA is the straight-line (haversine) distance times 1.3 at 20 km/h, plus 3 minutes for the pickup. Document 05,
+Section 15 has the details. Road routes from an OSRM server are used only to draw the map; the ETA does not depend on
+them.
 
 ## 15. Reliability and failure handling
 
@@ -696,11 +703,11 @@ A future road-routing provider can be hidden behind an ETA/routing interface wit
 | Redis becomes unavailable | Location/queue operations fail safely or retry; no assignment correctness is inferred from cache |
 | Redis restarts and loses location data | Riders remain unavailable until they send fresh pings and are indexed again |
 | Rider stops sending pings | Rider is excluded after the 60-second freshness threshold |
-| Offer expiry task is delayed/lost | Acceptance still fails after database expiry; periodic sweeper recovers expired offers |
+| Offer expiry job is late | Acceptance still fails after the deadline; the next run closes the offer and continues the search |
 | Accept races with expiry | Conditional state transition allows only one terminal result |
 | Payment webhook repeats | Unique provider event ID prevents duplicate payment mutation |
 | Customer disconnects from SSE | Reconnect receives a fresh authorized snapshot |
-| LLM provider is unavailable | AI support returns a controlled temporary failure/fallback; order APIs continue functioning |
+| LLM provider is unavailable | AI support answers from a template built on the same order data; order APIs continue functioning |
 
 No infrastructure dependency should be allowed to make a false claim about assignment, payment success, or order status.
 
@@ -719,28 +726,10 @@ Logs should be structured and include correlation identifiers where available:
 
 Do not log passwords, JWTs, webhook secrets, raw payment signatures, or unnecessary personal data.
 
-### 16.2 Initial metrics
+### 16.2 Metrics
 
-| Metric | Type | Purpose |
-|---|---|---|
-| `orders_created_total` | Counter | Order volume |
-| `order_transition_total` | Counter | State transition activity and invalid-transition monitoring |
-| `dispatch_jobs_processed_total` | Counter | Worker throughput |
-| `dispatch_assignment_latency_seconds` | Histogram | Time from READY to assignment |
-| `dispatch_offer_created_total` | Counter | Offer volume |
-| `dispatch_offer_expired_total` | Counter | Rider response behaviour |
-| `dispatch_no_candidate_total` | Counter | Supply/coverage gaps |
-| `dispatch_assignment_conflict_total` | Counter | Concurrency conflicts |
-| `rider_location_updates_total` | Counter | Location ingestion volume |
-| `riders_stale_total` | Gauge or counter | Offline/stale rider count/events |
-| `rider_active_orders` | Gauge | Capacity utilization |
-| `sse_connections_active` | Gauge | Active tracking connections |
-| `payment_webhook_invalid_total` | Counter | Invalid signature/timestamp events |
-| `payment_webhook_duplicate_total` | Counter | Duplicate provider events |
-| `outbox_pending_events` | Gauge | Publication backlog |
-| `queue_wait_seconds` | Histogram | Background job delay |
-
-Metrics should avoid unbounded labels such as raw order IDs, rider IDs, customer IDs, or email addresses.
+`/metrics` has request counts and times, assignment time and conflicts, location writes, online riders, open tracking
+streams, outbox and queue backlogs, and support answers. Document 07, Section 18.3 lists every name.
 
 ## 17. Testing strategy at architecture level
 
@@ -788,11 +777,11 @@ Every race test must assert both the returned outcomes and the persisted databas
 
 ### 17.4 Load and simulator tests
 
-The simulator will create 200 orders and 100 moving riders, submit location updates, trigger ready events, process offers, and collect latency/error metrics.
+The simulator (`scripts/simulator.py`) creates 200 orders and 100 moving riders, sends location updates, marks orders ready, accepts offers, and reports times and errors.
 
-A separate dispatch stress test should reproduce the evaluation target of 100 riders and 300 orders within two minutes. Success criteria include zero double assignments, zero rider capacity violations, no acceptance of expired offers, and no lost READY orders due to queue/outbox failures.
+Its `stress` profile reproduces the evaluation target of 100 riders and 300 orders within two minutes. Success criteria include zero double assignments, zero rider capacity violations, no acceptance of expired offers, and no lost READY orders due to queue/outbox failures.
 
-## 18. Initial technology choices
+## 18. Technology choices
 
 | Concern | Initial choice | Reason |
 |---|---|---|
@@ -810,7 +799,7 @@ These are initial choices, not claims that the system requires these exact produ
 
 ## 19. Assumptions and explicit policy decisions
 
-The following decisions fill gaps in the problem statement. They should be confirmed or adjusted in the detailed design before implementation.
+The following decisions fill gaps in the problem statement.
 
 | Topic | Initial decision | Rationale / note |
 |---|---|---|
@@ -818,8 +807,9 @@ The following decisions fill gaps in the problem statement. They should be confi
 | Initial dispatch radius | Configurable, default 3 km | A starting configuration, not a fixed requirement |
 | Offer order | Sequential nearest-first offers | Matches the stated 30-second offer-then-next behaviour |
 | Pending offers and capacity | Unexpired pending offers count towards capacity when creating an offer; only assignments change the stored counter | Prevents one nearby rider being sent more offers than they can take |
-| Order cancellation | Normal cancellation is allowed only before pickup, subject to actor policy | After pickup requires a separate incident/refund process |
-| Customer cancellation | Initially allowed while PLACED; later states require restaurant/admin policy | Exact customer policy is not supplied by the brief |
+| Order cancellation | Normal cancellation is allowed only before pickup, subject to actor policy | After pickup staff can only mark it delivered |
+| Customer cancellation | Allowed while PLACED | Exact customer policy is not supplied by the brief |
+| Waiting too long | The system cancels them (Document 03, Section 8.8) | A paid customer should not wait forever |
 | Payment ordering | Payment must succeed before restaurant moves order to ACCEPTED | Required by M6 |
 | ETA | Approximate distance/speed calculation for v1 | Does not require an external mapping service |
 | Location freshness | More than 60 seconds since last valid server-received ping means offline | Required by M3 |
@@ -831,54 +821,20 @@ The following decisions fill gaps in the problem statement. They should be confi
 
 ## 20. Out of scope for the initial version
 
-Unless required by later evaluation clarification, the following are not part of the initial mandatory implementation:
+The following are not part of the system:
 
 - multiple cities or cross-city dispatch;
-- real payment processing or card-data handling;
+- taking real money (Razorpay runs in test mode only) or card-data handling;
 - real push-notification provider integration;
-- road-network routing or turn-by-turn navigation;
+- an ETA based on roads or traffic;
 - route optimization beyond two orders;
 - surge pricing or incentive calculation;
 - advanced fraud detection;
 - high-availability multi-region deployment.
 
-The backend must still expose the APIs and operational hooks necessary for the assignment's automated tests.
-
-## 21. Open design items to settle in detailed documents
-
-These items are intentionally deferred to the next documents rather than guessed here:
-
-1. Exact relational schema, enum definitions, foreign keys, partial indexes, check constraints, and data-retention policy.
-2. Exact offer retry policy after all candidates are exhausted, including radius expansion and terminal/escalation behaviour.
-3. Exact cancellation authority by order state and the assignment/capacity release rules.
-4. Exact location freshness handling for candidate selection and concurrent offline transitions.
-5. Exact offer notification mechanism beyond the required offers API.
-6. Exact ETA formula, update throttling, and treatment of a rider who has not picked up the order yet.
-7. Exact JWT claims, refresh approach, password policy, and admin permissions.
-8. Exact webhook timestamp tolerance and handling of conflicting/reversed payment events.
-9. Exact API status codes and every request/response schema.
-10. Exact queue retry/backoff policy, dead-letter or failed-job handling, and worker concurrency settings.
-
-## 22. Acceptance criteria for this architecture
-
-The architecture is considered ready to guide implementation when:
-
-- all required API routes and evaluation hooks are represented;
-- API, worker, scheduler, database, and Redis responsibilities are separated;
-- no dispatch or offer-timeout business logic is executed inside the HTTP request;
-- PostgreSQL is clearly authoritative for orders, payment, assignments, offers, and rider capacity;
-- Redis is used for fresh location indexing and transient messaging, not authoritative assignment state;
-- transactional outbox and idempotent consumers cover critical asynchronous workflows;
-- the double-assignment, over-capacity, late-acceptance, duplicate-payment, and duplicate-order protections are explicitly designed;
-- SSE reconnection behaviour and the limitations of Pub/Sub are documented;
-- AI support is restricted to authorized backend tools;
-- test and deployment approaches cover the evaluator's scenarios.
-
----
-
 ## Appendix A — Required configuration variables
 
-The following names are proposed for the initial configuration contract:
+The main settings, with example values. Document 07, Section 7.2 has all of them.
 
 ```env
 APP_ENV=development
