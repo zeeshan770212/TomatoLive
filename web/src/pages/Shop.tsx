@@ -1,10 +1,10 @@
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { type Address, api, type MenuItem, type Order, type Quote, type Restaurant, usePoll } from "../api";
+import { type Address, api, type MenuItem, type Order, type Quote, type Restaurant, usePages, usePoll } from "../api";
 import { pick, type Picked, sameLine } from "../basket";
 import { Photo, Table } from "../art";
 import { StoreProvider, useStore } from "../store";
-import { Action, BillRows, bySection, FoodMark, hour, Icon, km, metres, Problem, rupees, Stepper, useTitle } from "../ui";
+import { Action, BillRows, bySection, FoodMark, hour, Icon, km, metres, More, Problem, rupees, Stepper, useTitle } from "../ui";
 import { Account } from "./Account";
 import { ChooseDialog } from "./Choices";
 import { HEADLINE } from "./Orders";
@@ -135,7 +135,7 @@ const near = (place: { lat: number; lng: number } | null) => (place ? `?lat=${pl
 
 export function Home() {
   const { place, setPicking, session } = useStore();
-  const { data, error } = usePoll<{ restaurants: Restaurant[] }>("CUSTOMER", `/restaurants${near(place)}`);
+  const { data, error } = usePoll<{ restaurants: Restaurant[]; has_more: boolean }>("CUSTOMER", `/restaurants${near(place)}`);
   const live = usePoll<{ orders: Order[] }>("CUSTOMER", session === "in" ? "/orders?active=true" : null, 8000);
   const list = data?.restaurants ?? [];
   const cuisines = useMemo(() => {
@@ -191,7 +191,7 @@ export function Home() {
       <section className="band">
         <header className="line">
           <h2>{place ? `Restaurants delivering to ${place.label === "Current location" ? "you" : place.label}` : "Restaurants in Hyderabad"}</h2>
-          {list.length > 8 && <Link to="/restaurants">See all {list.length}</Link>}
+          {list.length > 8 && <Link to="/restaurants">{data?.has_more ? "See all" : `See all ${list.length}`}</Link>}
         </header>
         <Problem>{error}</Problem>
         {data && !list.length ? (
@@ -251,6 +251,7 @@ function Cards({ list, loading }: { list: Restaurant[]; loading?: boolean }) {
             <strong>{r.name}</strong>
             <span className="facts-line">
               {r.price_from !== null && <span>From {rupees(r.price_from)}</span>}
+              {r.delivery_minutes !== null && r.is_open && <span>{r.delivery_minutes} min</span>}
               {r.distance_m !== null && <span>{km(r.distance_m)} away</span>}
               {r.delivery_fee !== null && <span>{r.delivery_fee ? `${rupees(r.delivery_fee)} delivery` : "Free delivery"}</span>}
               {r.pure_veg && <span className="veg">Pure veg</span>}
@@ -267,36 +268,41 @@ function Cards({ list, loading }: { list: Restaurant[]; loading?: boolean }) {
 const closedNote = (r: Restaurant) =>
   r.is_accepting_orders && r.opens_at ? `Opens at ${hour(r.opens_at)}` : "Not taking orders right now";
 
-const SORTS = { best: "Nearest", price: "Lowest price", name: "Name" };
+const SORTS = { nearest: "Nearest", price: "Lowest price", name: "Name" };
 
 export function Restaurants() {
   const { place, setPicking } = useStore();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const cuisine = params.get("cuisine") ?? "";
-  const sort = (params.get("sort") ?? "best") as keyof typeof SORTS;
-  const query = new URLSearchParams({ ...(q && { q }), ...(place && { lat: String(place.lat), lng: String(place.lng) }) });
-  const { data, error } = usePoll<{ restaurants: Restaurant[] }>("CUSTOMER", `/restaurants?${query}`);
-  const all = data?.restaurants ?? [];
-  const cuisines = [...new Set(all.flatMap((r) => r.cuisines))].sort();
+  const sort = (params.get("sort") ?? "nearest") as keyof typeof SORTS;
+  const open = !!params.get("open");
+  const veg = !!params.get("veg");
+  const query = new URLSearchParams({
+    sort,
+    ...(q && { q }),
+    ...(cuisine && { cuisine }),
+    ...(open && { open_only: "true" }),
+    ...(veg && { pure_veg: "true" }),
+    ...(place && { lat: String(place.lat), lng: String(place.lng) }),
+  });
+  const pages = usePages<Restaurant, { cuisines: string[] }>("CUSTOMER", `/restaurants?${query}`, "restaurants");
+  // Kept while another filter loads, so the chips do not jump about.
+  const [cuisines, setCuisines] = useState<string[]>([]);
+  const offered = pages.first?.cuisines;
+  useEffect(() => {
+    if (offered) setCuisines(offered);
+  }, [offered]);
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
   };
-  const list = all.filter(
-    (r) =>
-      (!cuisine || r.cuisines.includes(cuisine)) &&
-      (!params.get("open") || r.is_open) &&
-      (!params.get("veg") || r.pure_veg),
-  );
-  const order = (a: Restaurant, b: Restaurant) =>
-    sort === "price" ? (a.price_from ?? 0) - (b.price_from ?? 0) : sort === "name" ? a.name.localeCompare(b.name) : 0;
-  list.sort((a, b) => Number(b.is_open) - Number(a.is_open) || order(a, b));
   const title = q ? `Results for “${q}”` : cuisine || (place ? `Delivering to ${place.label}` : "All restaurants");
   useTitle(title);
-  const filtered = !!(cuisine || params.get("open") || params.get("veg"));
+  const filtered = !!cuisine || open || veg;
+  const none = pages.first !== null && !pages.items.length;
   return (
     <main className="band results">
       <h1>{title}</h1>
@@ -311,7 +317,7 @@ export function Restaurants() {
           <select value={sort} onChange={(e) => set("sort", e.target.value)}>
             {Object.entries(SORTS).map(([value, label]) => (
               <option key={value} value={value}>
-                {value === "best" && !place ? "Our order" : label}
+                {value === "nearest" && !place ? "Our order" : label}
               </option>
             ))}
           </select>
@@ -322,8 +328,8 @@ export function Restaurants() {
           </button>
         ))}
       </div>
-      <Problem>{error}</Problem>
-      {data && !all.length && !q && (
+      <Problem>{pages.error}</Problem>
+      {none && !q && !filtered && (
         <Nobody>
           {place && (
             <button className="secondary" onClick={() => setPicking(true)}>
@@ -332,7 +338,7 @@ export function Restaurants() {
           )}
         </Nobody>
       )}
-      {data && !list.length && (q || filtered) && (
+      {none && (q || filtered) && (
         <div className="nobody">
           <h3>Nothing matches that</h3>
           <p>Try a shorter word, or take a filter off.</p>
@@ -341,7 +347,8 @@ export function Restaurants() {
           </Link>
         </div>
       )}
-      <Cards list={list} loading={!data && !error} />
+      <Cards list={pages.items} loading={pages.first === null && !pages.error} />
+      <More list={pages} />
     </main>
   );
 }
@@ -396,6 +403,7 @@ export function RestaurantPage() {
             <span className={r.is_open ? "open" : "closed"}>
               {r.is_open ? (r.closes_at ? `Open until ${hour(r.closes_at)}` : "Open now") : closedNote(r)}
             </span>
+            <span>Cooks in about {r.preparation_minutes} min</span>
             {place && <span>{km(metres(place, r))} from {place.label}</span>}
             {r.pure_veg && <span className="veg">Pure veg</span>}
           </p>

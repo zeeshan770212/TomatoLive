@@ -36,6 +36,8 @@ export type Restaurant = {
   price_from: number | null;
   distance_m: number | null;
   delivery_fee: number | null;
+  preparation_minutes: number;
+  delivery_minutes: number | null;
   matching_dishes: string[];
 } & Point;
 export type FoodType = "VEG" | "EGG" | "NON_VEG";
@@ -84,8 +86,10 @@ export type Order = Bill & {
   delivery_address: ({ address: string | null } & Point) | null;
   customer_note: string | null;
   cancellation_reason: string | null;
+  cancelled_by: "CUSTOMER" | "RESTAURANT" | "ADMIN" | "SYSTEM" | null;
   created_at: string;
   accepted_at: string | null;
+  ready_by: string | null;
   ready_at: string | null;
   picked_up_at: string | null;
   delivered_at: string | null;
@@ -308,6 +312,71 @@ export function usePoll<T>(role: Role, path: string | null, ms = 0) {
     };
   }, [load, ms]);
   return { data, error, reload: load };
+}
+
+type Page<T> = { has_more: boolean } & Record<string, T[]>;
+export type Pages<T, P> = {
+  items: T[];
+  /** The first page's other fields; null until it has loaded. */
+  first: P | null;
+  error: string | null;
+  more: (() => Promise<void>) | null;
+  reload: () => Promise<void>;
+};
+
+/** A list in pages. Each refresh loads again as many as are on screen, so nothing goes stale.
+    `all` keeps going to the end, for lists where a missing row would do harm. */
+export function usePages<T extends { id: string }, P = unknown>(
+  role: Role,
+  path: string | null,
+  field: string,
+  { ms = 0, all = false, size = 30 } = {},
+): Pages<T, P> {
+  type State = { items: T[]; first: P | null; error: string | null; hasMore: boolean };
+  const empty: State = { items: [], first: null, error: null, hasMore: false };
+  const [state, setState] = useState(empty);
+  const latest = useRef(0);
+  const wanted = useRef(size);
+  const load = useCallback(async () => {
+    if (!path) return;
+    const mine = ++latest.current;
+    const found = new Map<string, T>();
+    let first: P | null = null;
+    let hasMore = true;
+    let read = 0;
+    try {
+      while (hasMore && (all || read < wanted.current)) {
+        const last = [...found.keys()].at(-1);
+        // Orders continue after an order; everything else counts rows.
+        const from = !read ? "" : field === "orders" ? `&after=${last}` : `&offset=${read}`;
+        const page = await api<Page<T>>(role, `${path}${path.includes("?") ? "&" : "?"}limit=${all ? 100 : size}${from}`);
+        if (mine !== latest.current) return;
+        const rows = page[field] as T[];
+        for (const row of rows) found.set(row.id, row);
+        first ??= page as P;
+        read += rows.length;
+        hasMore = page.has_more && rows.length > 0;
+      }
+      setState({ items: [...found.values()], first, error: null, hasMore });
+    } catch (e) {
+      if (mine === latest.current) setState((old) => ({ ...old, error: (e as Error).message }));
+    }
+  }, [role, path, field, all, size]);
+  useEffect(() => {
+    wanted.current = size;
+    setState(empty);
+    void load();
+    const timer = ms ? setInterval(load, ms) : undefined;
+    return () => {
+      latest.current++;
+      clearInterval(timer);
+    };
+  }, [load, ms]);
+  const more = async () => {
+    wanted.current += size;
+    await load();
+  };
+  return { items: state.items, first: state.first, error: state.error, more: state.hasMore ? more : null, reload: load };
 }
 
 export type Tracking = {

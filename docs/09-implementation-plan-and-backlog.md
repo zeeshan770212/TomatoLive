@@ -73,7 +73,7 @@ The following items are not reasons to block the whole implementation. Isolate t
 |---|---|---|---|
 | OA-01 | Webhook amount unit | Same unit as `total`; one conversion function in the payment adapter | Contract test that echoes `total` as `amount` |
 | OA-02 | Webhook timestamp tolerance | Configurable; default 300 seconds | Verify evaluator timestamp window; never disable stale/replay protection |
-| OA-03 | Cancellation policy | Implement the documented v1 pre-pickup policy | Confirm policy or update lifecycle, API, dispatch release, refund, and tests together |
+| OA-03 | Cancellation policy | Implement the documented pre-pickup policy, with declining and timeouts | Confirm policy or update lifecycle, API, dispatch release, refund, and tests together |
 | OA-04 | Dispatch radius | Configurable 3 km initial, expanding deterministically to 8 km | Validate with evaluator actor geography and simulator |
 | OA-05 | ETA precision | Distance/speed approximation with documented road multiplier and buffers | Confirm it is sensible; don't claim road-routing accuracy |
 | OA-06 | Rider notification provider | Offers API and polling are sufficient for correctness; push is an adapter/optional integration | Ensure dispatch never depends on push delivery |
@@ -244,6 +244,8 @@ Goal: create a reproducible Python project and a minimal application that can be
 - Stack traces and secrets are never returned to clients.
 - Logs include request/task correlation and process/service identity.
 
+**Waiting orders status (2026-12-27): built, tested locally.** Restaurants can decline an order and promise a preparation time, orders that wait too long are cancelled (Document 03, Section 8.8), and long lists come in pages. 603 tests pass on macOS and Linux, including acceptances racing the timeout. In a run of 300 orders in 2 minutes with 100 riders, all 300 were delivered, none was timed out, and none went to two riders. The screens were checked by hand.
+
 **Accounts and roles status (2026-12-25): built, tested locally.** [Document 11](11-accounts-and-roles.md) is implemented, which also completes IMP-048 except for its 300-order run. 507 tests pass on macOS and Linux. One of them calls every route as every wrong role and without a token, from the generated route list. Eighteen deliberate bugs were planted, such as reusable codes and tolerated stolen tokens; 17 were caught, and a strengthened test catches the last. In a browser, a customer, a restaurant, and a rider signed up separately, staff approved the last two, and one order went from basket to delivered between them. The screens have no automated tests.
 
 ### WP-1 — Infrastructure and database foundation
@@ -292,6 +294,7 @@ Goal: establish real PostgreSQL and Redis access, schema migration discipline, a
 10. `0010_accounts_and_approvals.py`
 11. `0011_storefront.py`
 12. `0012_pricing.py`
+13. `0013_waiting_orders.py`
 
 **Acceptance criteria:**
 - `alembic upgrade head` builds the schema from an empty PostgreSQL database.

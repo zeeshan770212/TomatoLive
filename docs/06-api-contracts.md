@@ -178,7 +178,7 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET`, `POST`, `PUT`, `DELETE` | `/api/customer/addresses`, `/{id}` | Saved addresses |
 | `GET`, `PUT` | `/api/restaurant/application`, `/api/rider/application` | Apply, or correct an application |
 | `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
-| `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, and `cuisine` |
+| `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, `cuisine`, `open_only`, and `pure_veg`; `sort` by `nearest`, `price`, or `name`; paged |
 | `GET` | `/api/restaurants/{id}`, `/{id}/menu`, `/api/photos/{id}` | Public. One restaurant, its dishes, a photo |
 | `PUT` | `/api/restaurants/{id}/menu/{item_id}/options` | A dish's sizes and add-ons; the restaurant itself only |
 | `POST` | `/api/orders/quote` | Customer. The bill for a basket, by the same steps as ordering; saves nothing |
@@ -186,7 +186,12 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET`, `POST`, `PATCH` | `/api/staff/coupons`, `/{id}` | Every level can look; creating and stopping need Operations |
 | `PATCH`, `PUT` | `/api/restaurants/{id}`, `/{id}/photo` | Description, cuisines, hours, pausing, and photo; the restaurant itself only |
 | `POST`, `PATCH`, `DELETE`, `PUT` | `/api/restaurants/{id}/menu`, `.../menu/{item_id}`, `.../photo` | Add, change, or remove a dish, or set its photo; the restaurant itself only |
-| `GET` | `/api/orders` | The caller's own orders; staff see all |
+| `GET` | `/api/orders` | The caller's own orders; staff see all; paged |
+
+**Paging.** Lists take `limit` (1 to 100) and answer with `has_more`. Orders continue with `after`, the ID of the last order received, so new orders do not shift the pages. Restaurants and the staff's applications, customers, coupons, and audit log continue with `offset`; applications answer with `total` in place of `has_more`.
+
+| Method | Path | Purpose |
+|---|---|---|
 | `POST` | `/api/payments/checkout` | Mock payment page; absent when `APP_ENV=production` |
 | `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
 | `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
@@ -558,6 +563,8 @@ The client may optionally supply a bounded `reason` for cancellation if the impl
   "reason": "Restaurant cannot fulfil the order"
 }
 ```
+
+With `ACCEPTED`, an optional `preparation_minutes` (1 to 180) says when the food will be ready; without it, the restaurant's usual time applies. The order then carries `ready_by`. A cancelled order carries `cancelled_by`, which is `SYSTEM` if a step took too long (Document 03, Section 8.8).
 
 Do not allow clients to set internal payment, dispatch-session, assignment, or rider-capacity states through this endpoint.
 
@@ -1158,7 +1165,7 @@ Allowed v1 categories:
 - `PAYMENT_DELAY`
 - `UNKNOWN`
 
-The classification must be supported by timeline/dispatch evidence. Deterministic rules should establish the evidence/category where possible; the LLM may summarize it. A `confidence` label is qualitative and must not be represented as a calibrated probability unless calibration exists.
+A kitchen is late (`RESTAURANT_DELAY`) once it misses the time it promised. The classification must be supported by timeline/dispatch evidence. Deterministic rules should establish the evidence/category where possible; the LLM may summarize it. A `confidence` label is qualitative and must not be represented as a calibrated probability unless calibration exists.
 
 ### 16.6 Errors
 
@@ -1170,7 +1177,7 @@ The classification must be supported by timeline/dispatch evidence. Deterministi
 ### 16.7 Fallback and status check
 
 - **Model unavailable, timed out, or not configured:** return `200` with an answer built from the tool results by a fixed template, and `"generated_by": "template"`. Model-written answers carry `"generated_by": "model"`.
-- **Status check:** before returning a model answer, the server compares any order status it states with the status from the tools. The same applies to numbers no tool returned and arrival times that differ from the ETA. On a mismatch, or if the model answered without calling a tool, the answer is discarded and the template answer is returned.
+- **Status check:** before returning a model answer, the server compares any order status it states with the status from the tools. The same applies to numbers no tool returned and arrival times that differ from the ETA. The time the restaurant promised may be given for the food, but not as an arrival time. On a mismatch, or if the model answered without calling a tool, the answer is discarded and the template answer is returned.
 
 ---
 

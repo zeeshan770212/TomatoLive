@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.api.types import Money, UtcDatetime, errors, text, to_major
+from app.api.types import Limit, Money, Offset, UtcDatetime, errors, page, text, to_major
 from app.errors import ConflictError, NotFoundError
 from app.infrastructure.database import transaction
 from app.infrastructure.limits import allow
@@ -189,6 +189,7 @@ class StaffCoupon(CouponOffer):
 
 class StaffCoupons(BaseModel):
     coupons: list[StaffCoupon]
+    has_more: bool
 
 
 def _staff_views(session: Session, rows: list[Coupon]) -> list[StaffCoupon]:
@@ -221,13 +222,17 @@ def _staff_views(session: Session, rows: list[Coupon]) -> list[StaffCoupon]:
 
 
 @router.get("/api/staff/coupons", summary="Every coupon and its use", responses=errors(401, 403))
-def all_coupons(_: Support) -> StaffCoupons:
-    """The newest 200."""
+def all_coupons(_: Support, limit: Limit = 50, offset: Offset = 0) -> StaffCoupons:
+    """Newest first."""
     with transaction() as session:
         rows = session.scalars(
-            select(Coupon).order_by(Coupon.created_at.desc(), Coupon.id).limit(200)
+            select(Coupon)
+            .order_by(Coupon.created_at.desc(), Coupon.id)
+            .limit(limit + 1)
+            .offset(offset)
         ).all()
-        return StaffCoupons(coupons=_staff_views(session, list(rows)))
+        shown, has_more = page(rows, limit)
+        return StaffCoupons(coupons=_staff_views(session, list(shown)), has_more=has_more)
 
 
 @router.post(

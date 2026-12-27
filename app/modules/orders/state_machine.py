@@ -8,7 +8,7 @@ TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     ("ACCEPTED", "READY"): frozenset({"RESTAURANT", "ADMIN"}),
     ("READY", "PICKED_UP"): frozenset({"RIDER", "ADMIN"}),
     ("PICKED_UP", "DELIVERED"): frozenset({"RIDER", "ADMIN"}),
-    ("PLACED", "CANCELLED"): frozenset({"CUSTOMER", "ADMIN"}),
+    ("PLACED", "CANCELLED"): frozenset({"CUSTOMER", "RESTAURANT", "ADMIN"}),
     ("ACCEPTED", "CANCELLED"): frozenset({"RESTAURANT", "ADMIN"}),
     ("READY", "CANCELLED"): frozenset({"RESTAURANT", "ADMIN"}),
 }

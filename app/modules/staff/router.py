@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.api.types import UtcDatetime, errors, text
+from app.api.types import Limit, Offset, UtcDatetime, errors, page, text
 from app.errors import ConflictError, NotFoundError
 from app.infrastructure.database import transaction
 from app.infrastructure.email import send_email
@@ -26,8 +26,6 @@ SuperAdmin = Annotated[Principal, Depends(require_staff("SUPER_ADMIN"))]
 
 Kind = Literal["restaurant", "rider"]
 StaffRole = Literal["SUPPORT", "OPERATIONS", "SUPER_ADMIN"]
-Limit = Annotated[int, Query(ge=1, le=100)]
-Offset = Annotated[int, Query(ge=0, le=100_000)]
 # Accounts of the evaluation hook are not people.
 _SYSTEM_EMAILS = "%@eval.invalid"
 
@@ -243,6 +241,7 @@ class Account(BaseModel):
 
 class Accounts(BaseModel):
     accounts: list[Account]
+    has_more: bool
 
 
 class BlockRequest(BaseModel):
@@ -266,9 +265,10 @@ def customers(
         )
     with transaction() as session:
         rows = session.scalars(
-            query.order_by(User.created_at.desc(), User.id).limit(limit).offset(offset)
+            query.order_by(User.created_at.desc(), User.id).limit(limit + 1).offset(offset)
         ).all()
-    return Accounts(accounts=[_account(user) for user in rows])
+    shown, has_more = page(rows, limit)
+    return Accounts(accounts=[_account(user) for user in shown], has_more=has_more)
 
 
 @router.post(
@@ -455,6 +455,7 @@ class AuditItem(BaseModel):
 
 class AuditLog(BaseModel):
     entries: list[AuditItem]
+    has_more: bool
 
 
 @router.get("/audit", summary="What staff changed", responses=errors(401, 403))
@@ -464,10 +465,12 @@ def audit_log(_: SuperAdmin, limit: Limit = 50, offset: Offset = 0) -> AuditLog:
             select(AuditEntry, User.full_name, User.email)
             .join(User, User.id == AuditEntry.actor_user_id)
             .order_by(AuditEntry.occurred_at.desc(), AuditEntry.id)
-            .limit(limit)
+            .limit(limit + 1)
             .offset(offset)
         ).all()
+    shown, has_more = page(rows, limit)
     return AuditLog(
+        has_more=has_more,
         entries=[
             AuditItem(
                 id=entry.id,
@@ -478,6 +481,6 @@ def audit_log(_: SuperAdmin, limit: Limit = 50, offset: Offset = 0) -> AuditLog:
                 subject_id=entry.subject_id,
                 details=entry.details,
             )
-            for entry, name, email in rows
-        ]
+            for entry, name, email in shown
+        ],
     )

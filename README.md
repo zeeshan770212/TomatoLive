@@ -6,6 +6,7 @@ customers, restaurants, riders, and operations.
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
 idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
 itemised bills with delivery fees, GST, sizes, add-ons, and coupons, AI support, and separate accounts for customers, restaurants, riders, and staff all work.
+An order that waits too long for payment, the restaurant, the food, or a rider is cancelled by itself.
 `scripts/simulator.py` puts the whole system under load. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
 and [Document 10](docs/10-product-plan.md).
 
@@ -56,9 +57,9 @@ manage the team and read the audit log. Details are in
 | Page | For |
 |---|---|
 | `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, choose sizes and add-ons, use a coupon, see the full bill, order, follow the rider on a map, order again, ask AI support |
-| `/restaurant` | Accept orders and mark them ready; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
+| `/restaurant` | Accept orders with a preparation time or decline them, and mark them ready; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
 | `/rider` | Go online, accept offers, get directions, pick up and deliver |
-| `/ops` | Every rider and order on one map, why an order is late, approvals, customers, coupons, team, audit log |
+| `/ops` | Every rider and order on one map, which orders are late and why, cancelling a stuck order, approvals, customers, coupons, team, audit log |
 
 Anyone can browse; an account is needed only at checkout. Customers see only restaurants that signed
 up, were approved by staff, and have a dish on sale, so **a new installation starts with an empty

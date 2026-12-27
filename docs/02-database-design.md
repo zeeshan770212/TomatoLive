@@ -192,6 +192,7 @@ Stores restaurant-specific data, including the pickup location used by dispatch.
 | `is_active` | BOOLEAN | No | Whether restaurant can receive orders |
 | `is_accepting_orders` | BOOLEAN | No | False while the restaurant has paused orders; default `TRUE` |
 | `opens_at`, `closes_at` | TIME | Yes | City time; both null means always open, closing before opening means past midnight |
+| `preparation_minutes` | INTEGER | No | Usual cooking time, 1 to 180; default `20` |
 | `description` | TEXT | Yes | Shown on its page |
 | `cuisines` | VARCHAR[] | No | Up to five, from a fixed list; default empty |
 | `photo_id` | UUID | Yes | Its photo, in `photos` |
@@ -292,10 +293,12 @@ The authoritative record for the commercial order and its delivery destination s
 | `delivery_longitude` | DOUBLE PRECISION | No | Delivery destination longitude snapshot |
 | `customer_note` | TEXT | Yes | Optional delivery note |
 | `accepted_at` | TIMESTAMPTZ | Yes | Restaurant acceptance time |
+| `ready_by` | TIMESTAMPTZ | Yes | When the restaurant promised the food, set on acceptance |
 | `ready_at` | TIMESTAMPTZ | Yes | Food-ready time |
 | `picked_up_at` | TIMESTAMPTZ | Yes | Rider pickup time |
 | `delivered_at` | TIMESTAMPTZ | Yes | Delivery completion time |
 | `cancelled_at` | TIMESTAMPTZ | Yes | Cancellation time |
+| `cancelled_by` | VARCHAR(20) | Yes | `CUSTOMER`, `RESTAURANT`, `ADMIN`, or `SYSTEM` |
 | `cancelled_by_user_id` | UUID | Yes | User who initiated cancellation; null for a system-initiated cancellation if applicable |
 | `cancellation_reason` | TEXT | Yes | Reason for cancellation |
 | `created_at` | TIMESTAMPTZ | No | Creation time |
@@ -670,6 +673,11 @@ CREATE INDEX ix_orders_customer_created
 CREATE INDEX ix_orders_restaurant_status_created
     ON orders (restaurant_id, status, created_at DESC);
 
+-- Orders that may be waiting too long
+CREATE INDEX ix_orders_unfinished
+    ON orders (status, created_at)
+    WHERE status NOT IN ('DELIVERED', 'CANCELLED');
+
 CREATE INDEX ix_order_items_order
     ON order_items (order_id);
 
@@ -1036,6 +1044,7 @@ Use ordered, reversible Alembic migrations. A practical initial breakdown is:
 | `0010_accounts_and_approvals` | Sessions, one-time codes, saved addresses, audit log, staff levels, and approval of restaurants and riders (Document 11) |
 | `0011_storefront` | `photos`; cuisines, hours, description, and pausing for restaurants; sections and food types for dishes |
 | `0012_pricing` | `coupons`; `menu_items.option_groups` (sizes and add-ons) and `order_items.options` (those chosen, with their price then), both JSONB; the discount and coupon on orders |
+| `0013_waiting_orders` | Usual preparation time on restaurants; `ready_by` and `cancelled_by` on orders; index for unfinished orders |
 
 Migrations should include both upgrade and downgrade paths where downgrade is safe. Destructive downgrades must be clearly documented.
 

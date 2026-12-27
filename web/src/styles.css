@@ -478,3 +478,13 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
   .group-edit li { grid-template-columns: minmax(0, 1fr) 5.5rem auto; }
   .group-edit li .switch { grid-row: 2; grid-column: 1 / -1; }
 }
+
+.more { display: grid; justify-items: center; gap: 0.6rem; margin: 1.6rem 0; }
+.overdue { color: var(--tomato-deep); font-weight: 650; }
+.ready-in { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
+.ready-in select { width: auto; }
+.reasons { border: 0; padding: 0; margin: 0; display: grid; gap: 0.7rem; }
+.reasons legend { padding: 0; margin-bottom: 0.8rem; color: var(--soft); }
+.reasons label { display: flex; align-items: center; gap: 0.6rem; }
+.reasons input { width: auto; }
+td small { display: block; color: var(--soft); }

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { api, type Order, type Status, usePoll, useTracking } from "../api";
+import { api, type Order, type Status, usePages, usePoll, useTracking } from "../api";
 import { Photo } from "../art";
 import { LiveMap, type Pin } from "../LiveMap";
 import type { Line } from "../basket";
 import { useStore } from "../store";
-import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, Pill, Problem, rupees, shortId, useTitle } from "../ui";
+import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, More, Pill, Problem, rupees, shortId, useNow, useTitle } from "../ui";
 
 export const HEADLINE: Record<Status, string> = {
   PLACED: "Waiting for the restaurant",
@@ -30,16 +30,16 @@ function useReorder() {
 }
 
 export function Orders() {
-  const { data, error } = usePoll<{ orders: Order[] }>("CUSTOMER", "/orders?limit=100", 8000);
+  const pages = usePages<Order>("CUSTOMER", "/orders", "orders", { ms: 8000 });
   const again = useReorder();
   useTitle("Your orders");
   const over = (o: Order) => o.status === "DELIVERED" || o.status === "CANCELLED";
-  const list = [...(data?.orders ?? [])].sort((a, b) => Number(over(a)) - Number(over(b)));
+  const list = [...pages.items].sort((a, b) => Number(over(a)) - Number(over(b)));
   return (
     <main className="band history">
       <h1>Your orders</h1>
-      <Problem>{error}</Problem>
-      {data && !list.length && (
+      <Problem>{pages.error}</Problem>
+      {pages.first !== null && !list.length && (
         <div className="nobody">
           <h3>No orders yet</h3>
           <p>Your orders and receipts will be kept here.</p>
@@ -72,6 +72,7 @@ export function Orders() {
           </li>
         ))}
       </ul>
+      <More list={pages} />
     </main>
   );
 }
@@ -129,7 +130,8 @@ export function OrderPage() {
         <h1 aria-live="polite">{headline}</h1>
         {rider?.stale && <p className="notice">Your rider's signal dropped. The map shows where they were last seen.</p>}
         {!track.connected && !finished && track.status && <p className="soft">Reconnecting…</p>}
-        {order.cancellation_reason && <p>Reason: {order.cancellation_reason}</p>}
+        {status === "ACCEPTED" && order.ready_by && <Promise by={order.ready_by} />}
+        {status === "CANCELLED" && <Cancelled order={order} />}
         {unpaid && (
           <div className="pay">
             <Action
@@ -182,6 +184,30 @@ export function OrderPage() {
         )}
       </section>
     </main>
+  );
+}
+
+/** The restaurant's own estimate for the food, not for its arrival. */
+function Promise({ by }: { by: string }) {
+  return useNow() < Date.parse(by) ? (
+    <p>Should be ready around {clock(by)}</p>
+  ) : (
+    <p className="notice">The restaurant is running late. It expected to be done by {clock(by)}.</p>
+  );
+}
+
+function Cancelled({ order }: { order: Order }) {
+  const who = {
+    CUSTOMER: "You cancelled it.",
+    RESTAURANT: `${order.restaurant.name} couldn't make it.`,
+    ADMIN: "Our team cancelled it.",
+    SYSTEM: null,
+  }[order.cancelled_by ?? "SYSTEM"];
+  return (
+    <>
+      <p>{[who, order.cancellation_reason].filter(Boolean).join(" ")}</p>
+      {order.payment_status === "SUCCEEDED" && <p>You paid {rupees(order.total)}, which is due back to you in full.</p>}
+    </>
   );
 }
 

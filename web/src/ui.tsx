@@ -246,6 +246,16 @@ export function Action({
   );
 }
 
+export function More({ list }: { list: { more: (() => Promise<void>) | null } }) {
+  return list.more ? (
+    <div className="more">
+      <Action className="secondary" run={list.more}>
+        Show more
+      </Action>
+    </div>
+  ) : null;
+}
+
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {

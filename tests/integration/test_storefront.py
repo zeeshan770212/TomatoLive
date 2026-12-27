@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from app.infrastructure.database import transaction
 from app.models import AuthSession, MenuItem, OrderItem, Photo, Restaurant, User
 from app.modules.auth.security import create_token
-from app.modules.catalog.hours import is_open
+from app.modules.catalog.hours import is_open, open_now
 from tests.helpers import NEAR, Api, bearer, code
 from tests.integration.conftest import Shop
 
@@ -144,7 +144,43 @@ def test_opening_hours(opens: int, closes: int, at: int, expected: bool) -> None
     place = Restaurant(
         is_active=True, is_accepting_orders=True, opens_at=time(opens), closes_at=time(closes)
     )
-    assert is_open(place, datetime(2026, 1, 5, at, tzinfo=CITY_TIME)) is expected
+    now = datetime(2026, 1, 5, at, tzinfo=CITY_TIME)
+    assert is_open(place, now) is expected
+    # The list sorts and filters with the same rule written in SQL.
+    restaurant("Hours", opens_at=time(opens), closes_at=time(closes))
+    with transaction() as session:
+        assert session.scalar(select(open_now(now)).select_from(Restaurant)) is expected
+
+
+def test_restaurants_come_in_pages(api: Api) -> None:
+    veg = [{"name": "Dal", "food_type": "VEG", "price_minor": 5000}]
+    for n in range(5):
+        restaurant(f"R{n}", n + 1, dishes=veg, cuisines=["Thali"])
+    restaurant("Closed", 0.1, is_accepting_orders=False, cuisines=["Pizza"])
+    restaurant("Meaty", 6, dishes=[{"name": "Kebab"}], cuisines=["Kebabs"])
+
+    def ask(**query: Any) -> dict[str, Any]:
+        body: dict[str, Any] = api.client.get("/api/restaurants", params=NEAR | query).json()
+        return body
+
+    pages = [ask(limit=3, offset=offset) for offset in (0, 3, 6)]
+    assert [p["has_more"] for p in pages] == [True, True, False]
+    everyone = [r["name"] for p in pages for r in p["restaurants"]]
+    assert everyone == ["R0", "R1", "R2", "R3", "R4", "Meaty", "Closed"]
+    # Every choice is offered on every page, whatever is already filtered.
+    assert {tuple(p["cuisines"]) for p in (*pages, ask(cuisine="Pizza"))} == {
+        ("Kebabs", "Pizza", "Thali")
+    }
+    assert "Closed" not in names(api, open_only=True)
+    assert names(api, pure_veg=True) == ["R0", "R1", "R2", "R3", "R4"]
+    assert names(api, sort="price")[-2:] == ["Meaty", "Closed"]
+    assert ask(sort="name")["restaurants"][0]["name"] == "Meaty"
+    near = ask(limit=1)["restaurants"][0]
+    # 20 minutes of cooking, 3 to hand over, and 1.3 km of road at 20 km/h.
+    assert near["delivery_minutes"] == 27
+    assert browse(api)[0]["delivery_minutes"] is None
+    for bad in ({"limit": 101}, {"offset": -1}, {"sort": "best"}):
+        assert api.client.get("/api/restaurants", params=bad).status_code == 422
 
 
 def test_a_closed_restaurant_takes_no_orders(shop: Shop) -> None:

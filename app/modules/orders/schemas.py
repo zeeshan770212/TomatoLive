@@ -77,6 +77,10 @@ class UpdateOrderStatusRequest(BaseModel):
     reason: text(500) | None = Field(  # type: ignore[valid-type]
         None, description="Recorded for cancellations only"
     )
+    preparation_minutes: Annotated[int, Field(ge=1, le=180, strict=True)] | None = Field(
+        None,
+        description="With `ACCEPTED`: when the food will be ready. Default: the restaurant's own",
+    )
 
 
 class ChosenOption(BaseModel):
@@ -124,9 +128,13 @@ class OrderResponse(BaseModel):
     )
     customer_note: str | None
     cancellation_reason: str | None
+    cancelled_by: Literal["CUSTOMER", "RESTAURANT", "ADMIN", "SYSTEM"] | None = Field(
+        description="`SYSTEM` when a step took too long"
+    )
     created_at: UtcDatetime
     updated_at: UtcDatetime
     accepted_at: UtcDatetime | None
+    ready_by: UtcDatetime | None = Field(description="When the restaurant expects to be done")
     ready_at: UtcDatetime | None
     picked_up_at: UtcDatetime | None
     delivered_at: UtcDatetime | None
@@ -135,3 +143,4 @@ class OrderResponse(BaseModel):
 
 class OrdersResponse(BaseModel):
     orders: list[OrderResponse]
+    has_more: bool = Field(description="Send the last order's ID as `after` for the next page")

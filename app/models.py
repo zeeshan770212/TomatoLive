@@ -45,6 +45,7 @@ SESSION_STATUSES = ("SEARCHING", "OFFER_PENDING", "ASSIGNED", "EXHAUSTED", "CANC
 OFFER_STATUSES = ("PENDING", "ACCEPTED", "REJECTED", "EXPIRED", "CANCELLED")
 ASSIGNMENT_STATUSES = ("ASSIGNED", "PICKED_UP", "COMPLETED", "CANCELLED")
 ACTIVE_ASSIGNMENT = ("ASSIGNED", "PICKED_UP")
+CANCELLED_BY = ("CUSTOMER", "RESTAURANT", "ADMIN", "SYSTEM")
 ACTOR_TYPES = ("CUSTOMER", "RESTAURANT", "RIDER", "ADMIN", "SYSTEM", "PAYMENT_PROVIDER")
 DELAY_REASONS = (
     "RESTAURANT_DELAY",
@@ -155,6 +156,7 @@ class Restaurant(Reviewed, Base):
         _one_of("approval_status", APPROVAL_STATUSES),
         CheckConstraint("NOT is_active OR approval_status = 'APPROVED'", name="approved_to_trade"),
         CheckConstraint("(opens_at IS NULL) = (closes_at IS NULL)", name="hours_complete"),
+        CheckConstraint("preparation_minutes BETWEEN 1 AND 180", name="preparation_valid"),
         Index("ix_restaurants_approval", "approval_status", "submitted_at"),
     )
 
@@ -170,6 +172,7 @@ class Restaurant(Reviewed, Base):
     photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photos.id"))
     opens_at: Mapped[time | None]
     closes_at: Mapped[time | None]
+    preparation_minutes: Mapped[int] = mapped_column(server_default=text("20"))
     is_accepting_orders: Mapped[bool] = mapped_column(server_default=text("true"))
     is_active: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[Now]
@@ -267,6 +270,7 @@ class Order(Base):
     __table_args__ = (
         _one_of("status", ORDER_STATUSES),
         _one_of("payment_status", PAYMENT_STATUSES),
+        _one_of("cancelled_by", CANCELLED_BY),
         CheckConstraint(
             "subtotal_minor >= 0 AND delivery_fee_minor >= 0 AND tax_minor >= 0",
             name="amounts_not_negative",
@@ -296,6 +300,12 @@ class Order(Base):
             "status",
             text("created_at DESC"),
         ),
+        Index(
+            "ix_orders_unfinished",
+            "status",
+            "created_at",
+            postgresql_where=text("status NOT IN ('DELIVERED', 'CANCELLED')"),
+        ),
     )
 
     id: Mapped[Id]
@@ -316,10 +326,12 @@ class Order(Base):
     delivery_longitude: Mapped[float]
     customer_note: Mapped[str | None] = mapped_column(Text)
     accepted_at: Mapped[datetime | None]
+    ready_by: Mapped[datetime | None]  # when the restaurant said the food would be ready
     ready_at: Mapped[datetime | None]
     picked_up_at: Mapped[datetime | None]
     delivered_at: Mapped[datetime | None]
     cancelled_at: Mapped[datetime | None]
+    cancelled_by: Mapped[str | None] = mapped_column(String(20))
     cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     cancellation_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[Now]

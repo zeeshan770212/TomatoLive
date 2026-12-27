@@ -3,6 +3,7 @@
 Reading once means the answer, its evidence, and the check on the AI's wording all agree.
 """
 
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,10 +42,19 @@ class Facts:
     location_readable: bool
     rider_to_customer_km: float | None
     eta: Estimate | None
+    ready_by: datetime | None = None
+    cancelled_by: str | None = None
 
     @property
     def rider_assigned(self) -> bool:
         return self.assigned_at is not None
+
+    @property
+    def food_minutes(self) -> int | None:
+        """Until the time the restaurant promised, while it is cooking and not yet late."""
+        if self.status != "ACCEPTED" or self.ready_by is None or self.ready_by <= self.now:
+            return None
+        return math.ceil((self.ready_by - self.now).total_seconds() / 60)
 
     @property
     def finished(self) -> bool:
@@ -124,4 +134,6 @@ def load_facts(principal: Principal, order_id: uuid.UUID) -> Facts:
         eta=estimate(here, pickup, customer, picked_up=order.status == "PICKED_UP")
         if here
         else None,
+        ready_by=order.ready_by,
+        cancelled_by=order.cancelled_by,
     )

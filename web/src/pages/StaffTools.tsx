@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
-import { api, type Approval, type StaffRole, usePoll, words } from "../api";
+import { api, type Approval, type StaffRole, usePages, usePoll, words } from "../api";
 import { LiveMap } from "../LiveMap";
-import { Action, Form, Problem } from "../ui";
+import { Action, Form, More, Problem } from "../ui";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -35,10 +35,11 @@ const STATUSES: [Approval, string][] = [
 export function Approvals({ acts }: { acts: boolean }) {
   const [kind, setKind] = useState<Kind>("restaurant");
   const [status, setStatus] = useState<Approval>("PENDING");
-  const { data, error, reload } = usePoll<{ total: number; applications: Application[] }>(
+  const pages = usePages<Application, { total: number }>(
     "ADMIN",
-    `/staff/applications?kind=${kind}&status=${status}&limit=100`,
-    10_000,
+    `/staff/applications?kind=${kind}&status=${status}`,
+    "applications",
+    { ms: 10_000 },
   );
   return (
     <main className="desk">
@@ -56,20 +57,21 @@ export function Approvals({ acts }: { acts: boolean }) {
           ))}
         </select>
       </div>
-      <Problem>{error}</Problem>
-      {data?.total === 0 && <p>{status === "PENDING" ? "Nobody is waiting." : "None."}</p>}
-      {data && data.total > data.applications.length && (
+      <Problem>{pages.error}</Problem>
+      {pages.first?.total === 0 && <p>{status === "PENDING" ? "Nobody is waiting." : "None."}</p>}
+      {pages.more && (
         <p>
-          Showing {data.applications.length} of {data.total}.
+          Showing {pages.items.length} of {pages.first?.total}.
         </p>
       )}
       <ul className="cards">
-        {data?.applications.map((a) => (
+        {pages.items.map((a) => (
           <li key={a.id}>
-            <Card a={a} acts={acts} reload={reload} />
+            <Card a={a} acts={acts} reload={pages.reload} />
           </li>
         ))}
       </ul>
+      <More list={pages} />
     </main>
   );
 }
@@ -159,15 +161,12 @@ type Account = {
 
 export function Customers({ acts }: { acts: boolean }) {
   const [q, setQ] = useState("");
-  const { data, error, reload } = usePoll<{ accounts: Account[] }>(
-    "ADMIN",
-    `/staff/customers?q=${encodeURIComponent(q)}`,
-  );
+  const pages = usePages<Account>("ADMIN", `/staff/customers?q=${encodeURIComponent(q)}`, "accounts");
   const set = async (a: Account) => {
     const reason = prompt(a.is_active ? "Why are you blocking them?" : "Why are you unblocking them?")?.trim();
     if (!reason) return;
     await api("ADMIN", `/staff/customers/${a.id}/${a.is_active ? "block" : "unblock"}`, { body: { reason } });
-    await reload();
+    await pages.reload();
   };
   return (
     <main className="desk">
@@ -175,10 +174,10 @@ export function Customers({ acts }: { acts: boolean }) {
       <Form submit="Search" className="row" run={async (v) => setQ(v.q ?? "")}>
         <input name="q" type="search" aria-label="Name, email or phone" placeholder="Name, email or phone" maxLength={100} />
       </Form>
-      <Problem>{error}</Problem>
-      {data?.accounts.length === 0 && <p>Nobody matches.</p>}
+      <Problem>{pages.error}</Problem>
+      {pages.first !== null && !pages.items.length && <p>Nobody matches.</p>}
       <ul className="devices">
-        {data?.accounts.map((a) => (
+        {pages.items.map((a) => (
           <li key={a.id}>
             <span>
               <strong>{a.name ?? "No name yet"}</strong>
@@ -196,6 +195,7 @@ export function Customers({ acts }: { acts: boolean }) {
           </li>
         ))}
       </ul>
+      <More list={pages} />
     </main>
   );
 }
@@ -318,16 +318,16 @@ type Entry = {
 };
 
 export function Audit() {
-  const { data, error } = usePoll<{ entries: Entry[] }>("ADMIN", "/staff/audit?limit=100");
+  const pages = usePages<Entry>("ADMIN", "/staff/audit", "entries");
   return (
     <main className="desk">
       <h1>What staff changed</h1>
-      <Problem>{error}</Problem>
-      {data?.entries.length === 0 && <p>Nothing yet.</p>}
+      <Problem>{pages.error}</Problem>
+      {pages.first !== null && !pages.items.length && <p>Nothing yet.</p>}
       <div className="scroll">
         <table>
           <tbody>
-            {data?.entries.map((e) => (
+            {pages.items.map((e) => (
               <tr key={e.id}>
                 <td>{when(e.at)}</td>
                 <td>{e.actor}</td>
@@ -343,6 +343,7 @@ export function Audit() {
           </tbody>
         </table>
       </div>
+      <More list={pages} />
     </main>
   );
 }

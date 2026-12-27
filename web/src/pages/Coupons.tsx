@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { api, usePoll } from "../api";
-import { Action, dayAndTime, Form, Problem, rupees } from "../ui";
+import { api, usePages } from "../api";
+import { Action, dayAndTime, Form, More, Problem, rupees } from "../ui";
 
 type Coupon = {
   id: string;
@@ -28,15 +28,16 @@ function state(c: Coupon) {
 }
 
 export function Coupons({ acts }: { acts: boolean }) {
-  const { data, error, reload } = usePoll<{ coupons: Coupon[] }>("ADMIN", "/staff/coupons", 15_000);
+  const pages = usePages<Coupon>("ADMIN", "/staff/coupons", "coupons", { ms: 15_000 });
+  const { error, reload } = pages;
   const [kind, setKind] = useState<keyof typeof KINDS>("PERCENT");
   return (
     <main className="desk">
       <h1>Coupons</h1>
       <Problem>{error}</Problem>
-      {data?.coupons.length === 0 && <p>No coupons yet.</p>}
+      {pages.first !== null && !pages.items.length && <p>No coupons yet.</p>}
       <ul className="devices">
-        {data?.coupons.map((c) => (
+        {pages.items.map((c) => (
           <li key={c.id}>
             <span>
               <strong>{c.code}</strong> {c.title}
@@ -66,6 +67,7 @@ export function Coupons({ acts }: { acts: boolean }) {
           </li>
         ))}
       </ul>
+      <More list={pages} />
       {acts && (
         <section>
           <h2>Create a coupon</h2>

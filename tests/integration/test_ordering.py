@@ -312,5 +312,6 @@ def test_two_first_order_coupons_at_once_give_one_discount(kitchen: Kitchen) -> 
 
 
 def test_support_staff_can_look_at_coupons(api: Api, shop: Shop) -> None:
-    assert api.get("/api/staff/coupons", shop.admin).json() == {"coupons": []}
+    nothing = {"coupons": [], "has_more": False}
+    assert api.get("/api/staff/coupons", shop.admin).json() == nothing
     assert api.get("/api/staff/coupons", shop.customer).status_code == 403

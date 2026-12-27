@@ -43,6 +43,9 @@ _ARRIVAL = re.compile(
     r"\b(?:arriv\w*|away|deliver\w*|reach\w*|there|with you|estimat\w*|eta|expect\w*|in)\b"
 )
 
+_COOKING = re.compile(r"\b(?:ready|prepar\w*|cook\w*|kitchen)\b")
+_TO_YOU = re.compile(r"\b(?:arriv\w*|deliver\w*|reach\w*|there|with you|to you|eta)\b")
+
 
 def problem(answer: str, toolbox: Toolbox) -> str | None:
     """Why the answer cannot be trusted, or None if it can."""
@@ -68,7 +71,10 @@ def problem(answer: str, toolbox: Toolbox) -> str | None:
     # An arrival time must be the estimate, not a number that happens to be in the timeline.
     eta = toolbox.facts.eta.minutes if toolbox.facts.eta else None
     for sentence in re.split(r"[.!?;](?:\s|$)", text):
-        if _ARRIVAL.search(sentence) and any(float(n) != eta for n in _MINUTES.findall(sentence)):
+        # The restaurant's promise is about the food, and must be worded that way.
+        cooking = _COOKING.search(sentence) and not _TO_YOU.search(sentence)
+        right = toolbox.facts.food_minutes if cooking else eta
+        if _ARRIVAL.search(sentence) and any(float(n) != right for n in _MINUTES.findall(sentence)):
             return "wrong_estimate"
     return None
 

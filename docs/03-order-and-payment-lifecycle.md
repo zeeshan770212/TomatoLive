@@ -98,9 +98,9 @@ stateDiagram-v2
     READY --> PICKED_UP: Assigned rider confirms pickup
     PICKED_UP --> DELIVERED: Assigned rider confirms delivery
 
-    PLACED --> CANCELLED: Customer or admin cancellation
-    ACCEPTED --> CANCELLED: Restaurant or admin cancellation
-    READY --> CANCELLED: Restaurant or admin cancellation
+    PLACED --> CANCELLED: Customer, restaurant, or admin cancellation; timeout
+    ACCEPTED --> CANCELLED: Restaurant or admin cancellation; timeout
+    READY --> CANCELLED: Restaurant or admin cancellation; timeout without a rider
 
     DELIVERED --> [*]
     CANCELLED --> [*]
@@ -406,14 +406,14 @@ The original brief says cancellation rules must exist but does not define the fu
 
 | Current order status | Customer | Restaurant owner | Admin | Rider |
 |---|---|---|---|---|
-| `PLACED` | May cancel | Not in v1 policy | May cancel | Cannot cancel |
+| `PLACED` | May cancel | May cancel (decline) | May cancel | Cannot cancel |
 | `ACCEPTED` | Cannot cancel | May cancel | May cancel | Cannot cancel |
 | `READY` | Cannot cancel | May cancel | May cancel | Cannot cancel |
 | `PICKED_UP` | Cannot use ordinary cancellation | Cannot use ordinary cancellation | Incident/refund workflow only | Cannot use ordinary cancellation |
 | `DELIVERED` | Cannot cancel | Cannot cancel | No ordinary cancellation | Cannot cancel |
 | `CANCELLED` | Already terminal | Already terminal | Already terminal | Already terminal |
 
-This policy intentionally follows the initial database design: customer cancellation is allowed while `PLACED`; restaurant/admin cancellation is allowed from `ACCEPTED` or `READY`; normal cancellation is not allowed after pickup. A future restaurant-rejection flow for unpaid `PLACED` orders would require an explicit policy/schema/API update.
+A restaurant declines a new order by cancelling it while `PLACED`. The system itself also cancels orders that wait too long (Section 8.8). Normal cancellation is not allowed after pickup. `orders.cancelled_by` records which of them it was: `CUSTOMER`, `RESTAURANT`, `ADMIN`, or `SYSTEM`.
 
 ### 8.2 Cancellation request
 
@@ -430,7 +430,7 @@ The final schema must bound reason length and reject unknown fields according to
 
 ### 8.3 Cancellation transaction for `PLACED`
 
-For a customer or admin cancellation while `PLACED`:
+For a customer, restaurant, or admin cancellation while `PLACED`:
 
 1. Lock the order row.
 2. Verify the caller is authorized for this order and current status is `PLACED`.
@@ -485,6 +485,24 @@ No interleaving may leave a cancelled order with a live pending offer or active 
 ### 8.7 Post-pickup incidents and refunds
 
 A `PICKED_UP` order cannot transition to `CANCELLED` through the ordinary status endpoint. Delivery failure, lost food, customer unreachable, or other post-pickup cases require a separate incident/refund workflow. That workflow is outside the mandatory order-state contract and must not be simulated by silently rewriting the order status.
+
+### 8.8 Preparation time and orders that wait too long
+
+Accepting an order promises when the food will be ready: `ready_by` is the acceptance time plus `preparation_minutes` from the request, or the restaurant's own usual time without it. The promise does not change afterwards. Customers see it, and a kitchen is late when it is missed (Document 06, Section 16.5).
+
+A scheduled task, `orders.cancel_overdue`, runs every 10 seconds and cancels orders nobody is moving:
+
+| Waiting for | Limit | Setting |
+|---|---|---|
+| Payment | 15 minutes from ordering | `ORDER_PAYMENT_TIMEOUT_MINUTES` |
+| The restaurant's answer | 10 minutes from payment | `ORDER_ACCEPT_TIMEOUT_MINUTES` |
+| The food | 60 minutes past `ready_by` | `ORDER_PREPARATION_GRACE_MINUTES` |
+| A rider, once the food is ready | 45 minutes | `ORDER_RIDER_SEARCH_TIMEOUT_MINUTES` |
+
+- Each order is cancelled in its own transaction, with the same steps as any other cancellation: a paid order records `REFUND_REQUIRED`, and an open offer is closed.
+- The rule is checked again after taking the order's lock, so an acceptance at the last moment either wins completely or loses completely. Running the task twice at once is safe.
+- An order with a rider is never timed out, because someone may be holding the food. Operations marks it late, and staff can cancel it before pickup or mark it delivered.
+- Payment that arrives after the timeout follows Section 9.8.
 
 ## 9. Payment creation and processing
 
@@ -849,7 +867,8 @@ The test suite must include state-machine, idempotency, webhook, cancellation, a
 ### 15.3 Cancellation tests
 
 - [ ] Customer can cancel `PLACED` only.
-- [ ] Restaurant can cancel its own `ACCEPTED` or `READY` order.
+- [ ] Restaurant can cancel its own `PLACED`, `ACCEPTED`, or `READY` order.
+- [ ] Each wait in Section 8.8 ends at its limit and not before, and never once a rider is assigned.
 - [ ] Admin can cancel an eligible pre-pickup order.
 - [ ] Customer cannot cancel an `ACCEPTED` or `READY` order under v1 policy.
 - [ ] Rider cannot cancel an order through the normal status endpoint.
@@ -951,7 +970,7 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 | Order lifecycle | `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`, with eligible pre-pickup cancellation |
 | Terminal order states | `DELIVERED`, `CANCELLED` |
 | Duplicate status request | Same current target may be treated as an idempotent no-op |
-| Cancellation policy | Customer may cancel `PLACED`; restaurant/admin may cancel `ACCEPTED` or `READY`; no ordinary cancellation after pickup |
+| Cancellation policy | Customer may cancel `PLACED`; restaurant/admin may cancel `PLACED`, `ACCEPTED`, or `READY`; the system cancels orders that wait too long; no ordinary cancellation after pickup |
 | Payment webhook event dedupe | Provider event ID + exact raw-body hash |
 | Signature timestamp tolerance | 300 seconds by default, configurable |
 | Webhook amount convention | INR major units converted exactly to paise; confirm/adjust to provider test convention if necessary |
@@ -964,7 +983,7 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 1. Resolved: `data.amount` uses the same unit as the API's `total` (Section 9.3).
 2. Confirm whether webhook timestamps should use a 300-second tolerance or a different evaluator tolerance. Keep it configurable.
 3. Confirm whether the evaluator sends only `payment.succeeded` or may also send failure/refund events.
-4. Confirm exact restaurant cancellation authority for a `PLACED` but payment-confirmed order. The v1 policy follows the database document and excludes restaurant cancellation while `PLACED`.
+4. Resolved: a restaurant may decline a `PLACED` order, paid or not (Section 8.1).
 5. Confirm whether a cancellation of a paid order needs an automated mock refund endpoint or only a recorded `REFUND_REQUIRED` event for this assignment.
 6. Finalize whether same-state status requests return `200` with current representation or `409`; the recommended behaviour is idempotent `200` with no duplicate side effects.
 

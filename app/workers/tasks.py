@@ -14,6 +14,7 @@ from app.modules.auth.cleanup import remove_stale
 from app.modules.dispatch.engine import dispatch
 from app.modules.dispatch.recovery import expire_offers, find_violations, resume_searches
 from app.modules.locations.store import remove_offline
+from app.modules.orders.timeouts import cancel_overdue
 from app.workers.celery_app import celery_app
 from app.workers.publisher import publish_pending
 
@@ -47,6 +48,11 @@ def publish_outbox() -> None:
 @celery_app.task(name="locations.sweep")
 def sweep_locations() -> None:
     remove_offline()
+
+
+@celery_app.task(name="orders.cancel_overdue")
+def cancel_overdue_orders() -> None:
+    cancel_overdue()
 
 
 @celery_app.task(name="auth.cleanup")

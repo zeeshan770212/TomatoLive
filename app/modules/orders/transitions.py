@@ -1,7 +1,7 @@
 """Order status changes. Each is one transaction that starts by locking the order row."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from app.errors import ConflictError, ForbiddenError
 from app.infrastructure.database import run_in_transaction
 from app.infrastructure.locks import RowLocks
 from app.infrastructure.outbox import enqueue_order_event
-from app.models import Assignment, Order, OrderEvent
+from app.models import Assignment, Order, OrderEvent, Restaurant
 from app.modules.auth.dependencies import Principal
 from app.modules.dispatch.sessions import close_offer, database_now, open_session
 from app.modules.orders.access import check_access, order_not_found
@@ -20,7 +20,11 @@ from app.modules.orders.view import order_response
 
 
 def change_status(
-    principal: Principal, order_id: uuid.UUID, requested: str, reason: str | None
+    principal: Principal,
+    order_id: uuid.UUID,
+    requested: str,
+    reason: str | None = None,
+    preparation_minutes: int | None = None,
 ) -> OrderResponse:
     def work(session: Session) -> OrderResponse:
         locks = RowLocks(session)
@@ -31,7 +35,7 @@ def change_status(
         if principal.role == "ADMIN" and not principal.is_staff("OPERATIONS"):
             raise ForbiddenError("Your role may not change orders")
         if check_transition(order.status, requested, principal.role):
-            _apply(session, locks, principal, order, requested, reason)
+            _apply(session, locks, principal, order, requested, reason, preparation_minutes)
             session.flush()
         return order_response(session, order, principal.role)
 
@@ -45,14 +49,19 @@ def _apply(
     order: Order,
     requested: str,
     reason: str | None,
+    preparation_minutes: int | None,
 ) -> None:
-    previous = order.status
     details: dict[str, Any] = {"admin_override": True} if principal.role == "ADMIN" else {}
 
     if requested == "ACCEPTED":
         _require_payment(order)
         now = database_now(session)
         order.accepted_at = now
+        minutes = preparation_minutes
+        if minutes is None:
+            minutes = session.get_one(Restaurant, order.restaurant_id).preparation_minutes
+        order.ready_by = now + timedelta(minutes=minutes)
+        details["preparation_minutes"] = minutes
     elif requested == "READY":
         _require_payment(order)
         now = database_now(session)
@@ -73,10 +82,21 @@ def _apply(
         assignment.status = "COMPLETED"
         rider.active_order_count -= 1
     else:
-        now = _cancel(session, locks, principal, order, reason)
-        if reason:
-            details["reason"] = reason
+        cancel(session, locks, order, principal.role, principal.user_id, reason, details)
+        return
+    _record(session, order, requested, now, principal.role, principal.user_id, details)
 
+
+def _record(
+    session: Session,
+    order: Order,
+    requested: str,
+    now: datetime,
+    actor_type: str,
+    actor_user_id: uuid.UUID | None,
+    details: dict[str, Any],
+) -> None:
+    previous = order.status
     order.status = requested
     order.updated_at = now
     order.version += 1
@@ -86,18 +106,27 @@ def _apply(
             event_type="ORDER_CANCELLED" if requested == "CANCELLED" else "STATUS_CHANGED",
             previous_status=previous,
             new_status=requested,
-            actor_user_id=principal.user_id,
-            actor_type=principal.role,
+            actor_user_id=actor_user_id,
+            actor_type=actor_type,
             details=details,
         )
     )
     enqueue_order_event(session, order.id, f"ORDER_{requested}")
 
 
-def _cancel(
-    session: Session, locks: RowLocks, principal: Principal, order: Order, reason: str | None
-) -> datetime:
-    """Close everything dispatch may have opened, releasing rider capacity exactly once."""
+def cancel(
+    session: Session,
+    locks: RowLocks,
+    order: Order,
+    actor_type: str,
+    actor_user_id: uuid.UUID | None,
+    reason: str | None,
+    details: dict[str, Any],
+) -> None:
+    """Close everything dispatch may have opened, releasing rider capacity exactly once.
+
+    The caller holds the order's lock and has checked that it may still be cancelled.
+    """
     dispatch = locks.dispatch_session(order.id)
     offer = locks.pending_offer(order.id)
     assignment = locks.active_assignment(order.id)
@@ -116,11 +145,14 @@ def _cancel(
         rider.active_order_count -= 1
 
     order.cancelled_at = now
-    order.cancelled_by_user_id = principal.user_id
+    order.cancelled_by = actor_type
+    order.cancelled_by_user_id = actor_user_id
     order.cancellation_reason = reason
     if order.payment_status == "SUCCEEDED":
         enqueue_order_event(session, order.id, "REFUND_REQUIRED")
-    return now
+    if reason:
+        details = {**details, "reason": reason}
+    _record(session, order, "CANCELLED", now, actor_type, actor_user_id, details)
 
 
 def _require_payment(order: Order) -> None:

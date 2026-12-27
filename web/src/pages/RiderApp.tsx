@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router";
-import { api, type Dashboard, type Me, type Order, type Point, usePoll } from "../api";
+import { api, type Dashboard, type Me, type Order, type Point, usePages, usePoll } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { Action, dayAndTime, dishText, km, metres, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
+import { Action, dayAndTime, dishText, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
@@ -51,13 +51,13 @@ export function RiderApp() {
 }
 
 function Deliveries() {
-  const { data, error } = usePoll<{ orders: Order[] }>("RIDER", "/orders?active=false&limit=100");
+  const pages = usePages<Order>("RIDER", "/orders?active=false", "orders");
   return (
     <main className="desk">
       <h1>Your deliveries</h1>
-      <Problem>{error}</Problem>
-      {data?.orders.length === 0 && <p>Finished deliveries are kept here.</p>}
-      {!!data?.orders.length && (
+      <Problem>{pages.error}</Problem>
+      {pages.first !== null && !pages.items.length && <p>Finished deliveries are kept here.</p>}
+      {pages.items.length > 0 && (
         <div className="scroll panel">
           <table>
             <thead>
@@ -69,7 +69,7 @@ function Deliveries() {
               </tr>
             </thead>
             <tbody>
-              {data.orders.map((o) => (
+              {pages.items.map((o) => (
                 <tr key={o.id}>
                   <td>#{shortId(o.id)}</td>
                   <td>{dayAndTime(o.delivered_at ?? o.created_at)}</td>
@@ -83,6 +83,7 @@ function Deliveries() {
           </table>
         </div>
       )}
+      <More list={pages} />
     </main>
   );
 }

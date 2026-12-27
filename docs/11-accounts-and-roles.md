@@ -142,5 +142,5 @@ to the log, for development without Compose. Production requires SMTP with TLS.
 ## 12. Not in this phase
 
 Document photos (they need file storage, chosen with hosting), SMS codes, bank details and payouts,
-staff logins inside one restaurant, declining an order, and deleting an account. Licence numbers are
+staff logins inside one restaurant, and deleting an account. Licence numbers are
 collected but checked by a person, not against a government register.

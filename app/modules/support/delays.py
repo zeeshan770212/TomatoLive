@@ -54,10 +54,14 @@ def classify(facts: Facts) -> Delay:
         "PICKUP_DELAY": lasted(facts.assigned_at, facts.picked_up_at),
         "DELIVERY_DELAY": lasted(facts.picked_up_at, facts.delivered_at),
     }
+    expected = dict(EXPECTED_SECONDS)
+    if facts.ready_by and facts.paid_at:  # what the restaurant promised, not what is usual
+        promised = (facts.ready_by - facts.paid_at).total_seconds()
+        expected["RESTAURANT_DELAY"] = max(0, round(promised))
     over = {
-        reason: seconds - EXPECTED_SECONDS[reason]
+        reason: seconds - expected[reason]
         for reason, seconds in stages.items()
-        if seconds is not None and seconds > EXPECTED_SECONDS[reason]
+        if seconds is not None and seconds > expected[reason]
     }
 
     searching = stages["RIDER_UNAVAILABLE"]
@@ -80,8 +84,8 @@ def classify(facts: Facts) -> Delay:
     reason = ranked[0]
     seconds = stages[reason] or 0
     evidence |= {"stage_seconds": seconds, "seconds_over_expected": over[reason]}
-    if reason in EXPECTED_SECONDS:
-        evidence["expected_seconds"] = EXPECTED_SECONDS[reason]
+    if reason in expected:
+        evidence["expected_seconds"] = expected[reason]
     clear = len(ranked) == 1 or over[reason] >= 2 * over[ranked[1]]
     return Delay(reason, "HIGH" if clear else "MEDIUM", _summary(reason, seconds, facts), evidence)
 

@@ -253,3 +253,34 @@ def test_nothing_private_is_sent() -> None:
     assert str(toolbox.facts.order_id) not in sent
     for word in ('"lat"', '"lng"', "address", "email", "rider_id"):
         assert word not in sent
+
+
+def test_a_promised_time_decides_when_the_kitchen_is_late() -> None:
+    cooking = {"status": "ACCEPTED", "paid_at": ago(20), "accepted_at": ago(19)}
+    assert classify(facts(**cooking, ready_by=NOW + timedelta(minutes=5))).reason == "UNKNOWN"
+    late = classify(facts(**cooking, ready_by=ago(8)))
+    assert (late.reason, late.evidence["expected_seconds"]) == ("RESTAURANT_DELAY", 720)
+    long_promise = {**cooking, "paid_at": ago(50), "accepted_at": ago(49)}
+    assert classify(facts(**long_promise, ready_by=NOW + timedelta(minutes=9))).reason == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    ("answer", "fault"),
+    [
+        ("Your food should be ready in about 12 minutes.", None),
+        ("The kitchen expects to finish cooking in 12 minutes.", None),
+        ("Your food will be ready in 5 minutes.", "unknown_number"),
+        ("Your order will arrive in 12 minutes.", "wrong_estimate"),
+        ("Your food will be ready and delivered to you in 12 minutes.", "wrong_estimate"),
+    ],
+)
+def test_a_time_for_the_food_is_not_an_arrival_time(answer: str, fault: str | None) -> None:
+    box = Toolbox(facts(status="ACCEPTED", paid_at=ago(5), ready_by=NOW + timedelta(minutes=12)))
+    box.call("get_order_status")
+    assert problem(answer, box) == fault
+
+
+def test_who_cancelled_is_said() -> None:
+    for who, words in (("RESTAURANT", "by the restaurant"), ("SYSTEM", "automatically")):
+        assert words in Toolbox(facts(status="CANCELLED", cancelled_by=who)).meaning()
+    assert Toolbox(facts(status="CANCELLED")).meaning() == "The order was cancelled."

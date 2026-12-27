@@ -16,7 +16,7 @@ from app.modules.support.delays import Delay
 from app.modules.support.facts import latest_order_id, load_facts
 from app.modules.support.grounding import problem
 from app.modules.support.provider import ProviderError, get_provider
-from app.modules.support.tools import MEANING, Toolbox
+from app.modules.support.tools import Toolbox
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,10 @@ def _template(question: str, toolbox: Toolbox) -> str:
     """A correct answer without AI."""
     facts = toolbox.facts
     toolbox.call("get_order_status")
-    parts = [MEANING[facts.status]]
+    parts = [toolbox.meaning()]
+    if facts.food_minutes is not None:
+        minutes = "1 minute" if facts.food_minutes == 1 else f"{facts.food_minutes} minutes"
+        parts.append(f"The food should be ready in about {minutes}.")
     if facts.status == "PLACED" and facts.payment_status != "SUCCEEDED":
         parts = ["The order is placed and we are waiting for the payment to be confirmed."]
     if facts.status == "READY":

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router";
-import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant, uploadPhoto, usePoll } from "../api";
+import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant, uploadPhoto, usePages, usePoll } from "../api";
 import { Drawn, Photo } from "../art";
 import {
-  Action, bySection, clock, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
+  Action, bySection, clock, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, More, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
 } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
@@ -20,8 +20,8 @@ export function RestaurantApp() {
   const id = me?.restaurant_id ?? null;
   const trading = me?.approval_status === "APPROVED" || me?.approval_status === "SUSPENDED";
   const page = usePoll<Restaurant>("RESTAURANT", id && `/restaurants/${id}`, 30_000);
-  const active = usePoll<{ orders: Order[] }>("RESTAURANT", trading ? "/orders?active=true&limit=100" : null, 2500);
-  const orders = [...(active.data?.orders ?? [])].reverse(); // oldest first: cook in order
+  const active = usePages<Order>("RESTAURANT", trading ? "/orders?active=true" : null, "orders", { ms: 2500, all: true });
+  const orders = [...active.items].reverse(); // oldest first: cook in order
   const fresh = orders.filter((o) => o.status === "PLACED" && o.payment_status === "SUCCEEDED").length;
   useTitle(fresh ? `(${fresh}) New orders` : "Restaurant");
   return (
@@ -64,7 +64,7 @@ export function RestaurantApp() {
             (trading ? (
               <>
                 {page.data && <Checklist page={page.data} />}
-                <Rail orders={orders} error={active.error} reload={active.reload} />
+                <Rail orders={orders} usual={page.data?.preparation_minutes ?? 20} error={active.error} reload={active.reload} />
               </>
             ) : (
               <Apply me={me} onSent={reload} />
@@ -124,10 +124,13 @@ function Checklist({ page }: { page: Restaurant }) {
   ) : null;
 }
 
-function Rail({ orders, error, reload }: { orders: Order[]; error: string | null; reload: () => Promise<void> }) {
+type RailProps = { orders: Order[]; usual: number; error: string | null; reload: () => Promise<void> };
+
+function Rail({ orders, usual, error, reload }: RailProps) {
   const now = useNow();
-  const move = (id: string, status: string, reason?: string) => async () => {
-    await api("RESTAURANT", `/orders/${id}/status`, { body: { status, reason } });
+  const [refusing, setRefusing] = useState<Order | null>(null);
+  const move = (id: string, status: string, extra?: { reason?: string; preparation_minutes?: number }) => async () => {
+    await api("RESTAURANT", `/orders/${id}/status`, { body: { status, ...extra } });
     await reload();
   };
   const columns = [
@@ -166,27 +169,89 @@ function Rail({ orders, error, reload }: { orders: Order[]; error: string | null
                 {o.customer_name && `${o.customer_name}, `}
                 {rupees(o.subtotal)}
               </p>
-              {o.status === "PLACED" && <Action run={move(o.id, "ACCEPTED")}>Accept order</Action>}
+              {o.status === "PLACED" && (
+                <Accept usual={usual} run={(minutes) => move(o.id, "ACCEPTED", { preparation_minutes: minutes })()} />
+              )}
+              {o.status === "ACCEPTED" && o.ready_by && (
+                <p className={now > Date.parse(o.ready_by) ? "overdue" : "soft"}>
+                  {now > Date.parse(o.ready_by) ? "Late. Promised by" : "Promised by"} {clock(o.ready_by)}
+                </p>
+              )}
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
               {o.status === "READY" && (
                 <p className="wait">{o.rider_id ? `${o.rider_name ?? "A rider"} is on the way` : "Finding the nearest rider"}</p>
               )}
-              {(o.status === "ACCEPTED" || o.status === "READY") && (
-                <Action
-                  className="quiet danger"
-                  run={async () => {
-                    const reason = prompt("Why are you cancelling? The customer will see this.");
-                    if (reason?.trim()) await move(o.id, "CANCELLED", reason.trim())();
-                  }}
-                >
-                  Cancel
-                </Action>
+              {o.status !== "PICKED_UP" && (
+                <button className="quiet danger" onClick={() => setRefusing(o)}>
+                  {o.status === "PLACED" ? "Decline" : "Cancel"}
+                </button>
               )}
             </article>
           ))}
         </section>
       ))}
+      {refusing && (
+        <Refuse
+          order={refusing}
+          onClose={() => setRefusing(null)}
+          run={(reason) => move(refusing.id, "CANCELLED", { reason })()}
+        />
+      )}
     </main>
+  );
+}
+
+function Accept({ usual, run }: { usual: number; run: (minutes: number) => Promise<void> }) {
+  const [minutes, setMinutes] = useState(usual);
+  const choices = [...new Set([10, 15, 20, 30, 45, 60, usual])].sort((a, b) => a - b);
+  return (
+    <>
+      <label className="ready-in">
+        Ready in
+        <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+          {choices.map((m) => (
+            <option key={m} value={m}>
+              {m} min
+            </option>
+          ))}
+        </select>
+      </label>
+      <Action run={() => run(minutes)}>Accept order</Action>
+    </>
+  );
+}
+
+const REFUSALS = ["A dish is sold out", "The kitchen is too busy", "We're closing", "Something else"];
+
+function Refuse({ order, run, onClose }: { order: Order; run: (reason: string) => Promise<void>; onClose: () => void }) {
+  const [why, setWhy] = useState("");
+  const verb = order.status === "PLACED" ? "Decline" : "Cancel";
+  return (
+    <Dialog title={`${verb} order #${shortId(order.id)}?`} onClose={onClose}>
+      <Form
+        submit={`${verb} order`}
+        run={async (v) => {
+          await run(why === "Something else" ? (v.other ?? "") : why);
+          onClose();
+        }}
+      >
+        <fieldset className="reasons">
+          <legend>The customer will see your reason, and their money is due back.</legend>
+          {REFUSALS.map((r) => (
+            <label key={r}>
+              <input type="radio" name="why" value={r} required checked={why === r} onChange={() => setWhy(r)} />
+              {r}
+            </label>
+          ))}
+        </fieldset>
+        {why === "Something else" && (
+          <label>
+            Reason
+            <input name="other" maxLength={200} required autoFocus />
+          </label>
+        )}
+      </Form>
+    </Dialog>
   );
 }
 
@@ -414,7 +479,7 @@ function MyPage({ page, reload }: { page: Restaurant; reload: () => Promise<void
           run={async (v) => {
             setSaved(false);
             const hours = always ? { opens_at: null, closes_at: null } : { opens_at: v.opens_at, closes_at: v.closes_at };
-            const body = { description: v.description, cuisines, ...hours };
+            const body = { description: v.description, cuisines, preparation_minutes: Number(v.preparation_minutes), ...hours };
             await api("RESTAURANT", `/restaurants/${page.id}`, { method: "PATCH", body });
             await reload();
             setSaved(true);
@@ -437,6 +502,11 @@ function MyPage({ page, reload }: { page: Restaurant; reload: () => Promise<void
           <label>
             About your food
             <textarea name="description" rows={2} defaultValue={page.description ?? ""} maxLength={500} />
+          </label>
+          <label>
+            Minutes you usually need to cook an order
+            <input name="preparation_minutes" type="number" min={1} max={180} defaultValue={page.preparation_minutes} required />
+            <small>Used to tell customers when to expect food. You can change it for each order.</small>
           </label>
           <label className="switch">
             <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
@@ -467,13 +537,13 @@ function MyPage({ page, reload }: { page: Restaurant; reload: () => Promise<void
 }
 
 function History() {
-  const { data, error } = usePoll<{ orders: Order[] }>("RESTAURANT", "/orders?active=false&limit=100", 15_000);
+  const pages = usePages<Order>("RESTAURANT", "/orders?active=false", "orders", { ms: 15_000 });
   return (
     <main className="desk">
       <h1>Past orders</h1>
-      <Problem>{error}</Problem>
-      {data?.orders.length === 0 && <p>Finished orders are kept here.</p>}
-      {!!data?.orders.length && (
+      <Problem>{pages.error}</Problem>
+      {pages.first !== null && !pages.items.length && <p>Finished orders are kept here.</p>}
+      {pages.items.length > 0 && (
         <div className="scroll panel">
           <table>
             <thead>
@@ -486,13 +556,14 @@ function History() {
               </tr>
             </thead>
             <tbody>
-              {data.orders.map((o) => (
+              {pages.items.map((o) => (
                 <tr key={o.id}>
                   <td>#{shortId(o.id)}</td>
                   <td>{dayAndTime(o.created_at)}</td>
                   <td>{o.items.map(dishText).join(", ")}</td>
                   <td>
                     <Pill status={o.status} />
+                    {o.cancellation_reason && <small>{o.cancellation_reason}</small>}
                   </td>
                   <td>{rupees(o.subtotal)}</td>
                 </tr>
@@ -501,6 +572,7 @@ function History() {
           </table>
         </div>
       )}
+      <More list={pages} />
     </main>
   );
 }

@@ -1,5 +1,6 @@
 """Restaurants and their menus: public to read, each restaurant's own to change."""
 
+import math
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import ColumnElement, Float, and_, cast, func, null, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.types import GeoLatitude, Longitude, Money, errors, text, to_major
+from app.api.types import GeoLatitude, Limit, Longitude, Money, Offset, errors, page, text, to_major
 from app.config import get_settings
 from app.errors import ForbiddenError, NotFoundError
 from app.infrastructure.database import transaction
@@ -19,9 +20,10 @@ from app.infrastructure.limits import allow
 from app.models import MenuItem, Restaurant, User
 from app.modules.auth.dependencies import Principal, Visitor, require
 from app.modules.catalog import options, photos
-from app.modules.catalog.hours import is_open
+from app.modules.catalog.hours import is_open, open_now
 from app.modules.catalog.photos import photo_url
 from app.modules.pricing.bill import delivery_fee
+from app.modules.tracking.eta import road_minutes
 
 router = APIRouter(prefix="/api/restaurants", tags=["restaurants"])
 
@@ -79,11 +81,17 @@ class RestaurantResponse(BaseModel):
     price_from: Money | None
     distance_m: int | None = Field(description="From the `lat` and `lng` asked about")
     delivery_fee: Money | None = Field(description="To the `lat` and `lng` asked about, before tax")
+    preparation_minutes: int = Field(description="What this restaurant usually needs")
+    delivery_minutes: int | None = Field(
+        description="Usual time from ordering to the `lat` and `lng` asked about"
+    )
     matching_dishes: list[str] = Field(description="Up to 3 dishes that match the search")
 
 
 class RestaurantsResponse(BaseModel):
     restaurants: list[RestaurantResponse]
+    has_more: bool
+    cuisines: list[str] = Field(description="What the search found, before the other filters")
 
 
 class MenuItemResponse(BaseModel):
@@ -138,6 +146,7 @@ class RestaurantChange(BaseModel):
     opens_at: time | None = Field(None, description="Send both times, or null for both")
     closes_at: time | None = None
     is_accepting_orders: bool | None = None
+    preparation_minutes: Annotated[int, Field(ge=1, le=180, strict=True)] | None = None
 
     @model_validator(mode="after")
     def _both_times(self) -> Self:
@@ -190,19 +199,21 @@ def list_restaurants(
     lng: Annotated[Longitude | None, Query(strict=False)] = None,
     q: Annotated[str, Query(max_length=100, description="Restaurant, cuisine, or dish")] = "",
     cuisine: Cuisine | None = None,
+    open_only: Annotated[bool, Query(description="Taking orders at this moment")] = False,
+    pure_veg: bool = False,
+    sort: Literal["nearest", "price", "name"] = "nearest",
+    limit: Limit = 50,
+    offset: Offset = 0,
 ) -> RestaurantsResponse:
-    """Up to 200. With `lat` and `lng`, only those that deliver there, nearest first; otherwise by
-    name. Restaurants that are open come before those that are closed."""
+    """With `lat` and `lng`, only those that deliver there. Restaurants that are open come before
+    those that are closed. Without a position, `nearest` sorts by name."""
     here = _metres_from(lat, lng) if lat is not None and lng is not None else cast(null(), Float)
+    on_sale = and_(MenuItem.restaurant_id == Restaurant.id, MenuItem.is_available)
     query = (
         select(Restaurant, here)
         .join(User, User.id == Restaurant.user_id)
         .where(Restaurant.is_active, User.is_active, User.email.not_like(EVAL_EMAILS))
-        .where(
-            select(MenuItem.id)
-            .where(MenuItem.restaurant_id == Restaurant.id, MenuItem.is_available)
-            .exists()
-        )
+        .where(select(MenuItem.id).where(on_sale).exists())
     )
     wanted = q.replace("\x00", "").strip()
     dish = and_(MenuItem.is_available, MenuItem.name.icontains(wanted, autoescape=True))
@@ -214,22 +225,35 @@ def list_restaurants(
                 select(MenuItem.id).where(MenuItem.restaurant_id == Restaurant.id, dish).exists(),
             )
         )
+    if lat is not None and lng is not None:
+        furthest = get_settings().delivery_max_distance_m
+        reach = furthest / METRES_PER_DEGREE
+        query = query.where(Restaurant.latitude.between(lat - reach, lat + reach), here <= furthest)
+    unfiltered = query
     if cuisine:
         query = query.where(Restaurant.cuisines.contains([cuisine]))
-    if lat is not None and lng is not None:
-        limit = get_settings().delivery_max_distance_m
-        reach = limit / METRES_PER_DEGREE
-        query = query.where(
-            Restaurant.latitude.between(lat - reach, lat + reach), here <= limit
-        ).order_by(here)
+    if open_only:
+        query = query.where(open_now())
+    if pure_veg:
+        other = MenuItem.food_type.is_distinct_from("VEG")
+        query = query.where(~select(MenuItem.id).where(on_sale, other).exists())
+    cheapest = select(func.min(MenuItem.price_minor)).where(on_sale).scalar_subquery()
+    first: dict[str, ColumnElement[Any]] = {
+        "nearest": here,
+        "price": cheapest,
+        "name": func.lower(Restaurant.name),
+    }
+    query = query.order_by(open_now().desc(), first[sort], Restaurant.name, Restaurant.id)
     with transaction() as session:
-        found_rows = session.execute(
-            query.order_by(Restaurant.name, Restaurant.id).limit(200)
+        cuisines = session.scalars(
+            unfiltered.with_only_columns(func.unnest(Restaurant.cuisines)).distinct()
         ).all()
+        fetched = session.execute(query.limit(limit + 1).offset(offset)).all()
+        found_rows, has_more = page(fetched, limit)
         rows = [row[0] for row in found_rows]
         distances = {row[0].id: row[1] for row in found_rows if row[1] is not None}
         found = _views(session, rows, distances, dish if wanted else None)
-    return RestaurantsResponse(restaurants=sorted(found, key=lambda r: not r.is_open))
+    return RestaurantsResponse(restaurants=found, has_more=has_more, cuisines=sorted(cuisines))
 
 
 def _views(
@@ -286,6 +310,14 @@ def _views(
                 delivery_fee=None
                 if metres is None
                 else to_major(delivery_fee(metres, get_settings())),
+                preparation_minutes=r.preparation_minutes,
+                delivery_minutes=None
+                if metres is None
+                else math.ceil(
+                    r.preparation_minutes
+                    + get_settings().eta_pickup_handling_minutes
+                    + road_minutes(metres / 1000)
+                ),
                 matching_dishes=matches.get(r.id, []),
             )
         )
@@ -321,6 +353,8 @@ def change_restaurant(
             row.opens_at, row.closes_at = body.opens_at, body.closes_at
         if body.is_accepting_orders is not None:
             row.is_accepting_orders = body.is_accepting_orders
+        if body.preparation_minutes is not None:
+            row.preparation_minutes = body.preparation_minutes
         session.flush()
         return _views(session, [row], {})[0]
 

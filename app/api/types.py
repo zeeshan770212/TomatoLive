@@ -1,8 +1,10 @@
 """Field types and documentation helpers shared by the API schemas."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
+from fastapi import Query
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 
@@ -29,7 +31,14 @@ GeoLatitude = Annotated[
 ]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False, strict=True)]
 UtcDatetime = Annotated[datetime, AfterValidator(lambda value: value.astimezone(UTC))]
+Limit = Annotated[int, Query(ge=1, le=100)]
+Offset = Annotated[int, Query(ge=0, le=100_000)]
 Money = Annotated[float, Field(description="Major currency units, e.g. 500.00 is ₹500.00")]
+
+
+def page[T](rows: Sequence[T], limit: int) -> tuple[Sequence[T], bool]:
+    """Splits rows fetched with `limit + 1` into the page and whether there are more."""
+    return rows[:limit], len(rows) > limit
 
 
 def to_major(minor: int) -> float:

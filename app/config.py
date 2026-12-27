@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_starttls: bool = False
 
+    order_payment_timeout_minutes: int = Field(15, ge=1)
+    order_accept_timeout_minutes: int = Field(10, ge=1)
+    order_preparation_grace_minutes: int = Field(60, ge=1)
+    order_rider_search_timeout_minutes: int = Field(45, ge=1)
+
     rate_limit_enabled: bool = True
     rate_limit_user_per_minute: int = Field(600, ge=1)
     rate_limit_location_per_minute: int = Field(120, ge=1)

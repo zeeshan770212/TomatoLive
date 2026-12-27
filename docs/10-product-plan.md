@@ -3,8 +3,9 @@
 **Status:** Phase 1 is built ([Document 11](11-accounts-and-roles.md)), except for a public test site.
 From Phase 2, nearby restaurants, search, filters, photos, opening hours, and pausing orders are
 built, and so are sizes and add-ons, delivery fees, GST, and coupons
-([Document 03](03-order-and-payment-lifecycle.md), Section 5.7). Preparation time, declining an order,
-timeouts, and paging are not. The other phases are proposed. Section 2 describes the product before Phase 1.
+([Document 03](03-order-and-payment-lifecycle.md), Section 5.7). Preparation times, declining an order,
+timeouts (Section 8.8 there), and paging are built as well. Still open are an alert sound for the kitchen
+and search in the past orders. The other phases are proposed. Section 2 describes the product before Phase 1.
 
 ## 1. Goal
 

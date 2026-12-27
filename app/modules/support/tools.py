@@ -20,6 +20,13 @@ MEANING = {
     "CANCELLED": "The order was cancelled.",
 }
 
+CANCELLED_BY = {
+    "CUSTOMER": "The customer cancelled the order.",
+    "RESTAURANT": "The order was cancelled by the restaurant.",
+    "ADMIN": "The order was cancelled by our staff.",
+    "SYSTEM": "The order was cancelled automatically because a step took too long.",
+}
+
 DESCRIPTIONS = {
     "get_order_status": "Current order and payment status. Call this for every question.",
     "get_order_timeline": "When each step of the order happened.",
@@ -65,13 +72,19 @@ class Toolbox:
         self.used.add(name)
         return tool()
 
+    def meaning(self) -> str:
+        return CANCELLED_BY.get(self.facts.cancelled_by or "", MEANING[self.facts.status])
+
     def _status(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "status": self.facts.status,
-            "meaning": MEANING[self.facts.status],
+            "meaning": self.meaning(),
             "payment_status": self.facts.payment_status,
             "rider_assigned": self.facts.rider_assigned,
         }
+        if self.facts.food_minutes is not None:
+            result["food_ready_in_about_minutes"] = self.facts.food_minutes
+        return result
 
     def _timeline(self) -> dict[str, Any]:
         facts = self.facts

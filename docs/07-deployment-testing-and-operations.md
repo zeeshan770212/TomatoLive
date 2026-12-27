@@ -316,6 +316,10 @@ The following are the initial configuration contract. Values are defaults for lo
 | `DELIVERY_FEE_PER_KM_MINOR` | `800` | No | Added for each kilometre started beyond that |
 | `FOOD_TAX_PERCENT` | `5` | No | GST on food, after any discount |
 | `DELIVERY_TAX_PERCENT` | `18` | No | GST on the delivery fee |
+| `ORDER_PAYMENT_TIMEOUT_MINUTES` | `15` | No | An unpaid order is cancelled after this |
+| `ORDER_ACCEPT_TIMEOUT_MINUTES` | `10` | No | A paid order the restaurant has not answered is cancelled after this |
+| `ORDER_PREPARATION_GRACE_MINUTES` | `60` | No | How far past the promised time food may be before the order is cancelled |
+| `ORDER_RIDER_SEARCH_TIMEOUT_MINUTES` | `45` | No | Ready food without a rider is cancelled after this |
 | `AI_PROVIDER` | `mock` | No | `mock` (no AI, template answers), `gemini`, or `groq` |
 | `AI_API_KEY` | Empty | Conditional | Provider key. Without one, answers come from the template |
 | `AI_MODEL` | Empty | No | Model name; empty uses the provider's default |

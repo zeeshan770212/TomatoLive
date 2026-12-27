@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Route, Routes } from "react-router";
 import { api, type Me, type Order, type Overview, type Status, usePoll, words } from "../api";
 import { LiveMap, type Pin } from "../LiveMap";
-import { clock, LABEL, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle } from "../ui";
+import { Action, clock, LABEL, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Coupons } from "./Coupons";
 import { Approvals, Audit, Customers, Team } from "./StaffTools";
@@ -40,7 +40,7 @@ export function Ops() {
       ]}
     >
       <Routes>
-        <Route index element={<City />} />
+        <Route index element={<City acts={acts} />} />
         <Route path="approvals" element={<Approvals acts={acts} />} />
         <Route path="customers" element={<Customers acts={acts} />} />
         <Route path="coupons" element={<Coupons acts={acts} />} />
@@ -52,8 +52,8 @@ export function Ops() {
   );
 }
 
-function City() {
-  const { data, error } = usePoll<Overview>("ADMIN", "/operations/overview", 2500);
+function City({ acts }: { acts: boolean }) {
+  const { data, error, reload } = usePoll<Overview>("ADMIN", "/operations/overview", 2500);
   const [picked, setPicked] = useState<string | null>(null);
   const now = useNow();
   const chosen = data?.active_orders.find((o) => o.id === picked);
@@ -121,25 +121,43 @@ function City() {
                   </td>
                   <td>{o.restaurant.name}</td>
                   <td>
-                    <Pill status={o.status} />
+                    <Pill status={o.status} /> {isLate(o, now) && <b className="overdue">Late</b>}
                   </td>
                   <td>{since(o.created_at, now)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {chosen && <Detail key={chosen.id} order={chosen} />}
+          {chosen && <Detail key={chosen.id} order={chosen} acts={acts} reload={reload} />}
         </section>
       </main>
   );
 }
 
-function Detail({ order }: { order: Order }) {
+const MINUTE = 60_000;
+
+/** Waiting longer than it should at whatever step it is on. */
+function isLate(o: Order, now: number) {
+  const past = (from: string | null, minutes: number) => from !== null && now > Date.parse(from) + minutes * MINUTE;
+  if (o.status === "PLACED") return o.payment_status === "SUCCEEDED" && past(o.created_at, 5);
+  if (o.status === "ACCEPTED") return past(o.ready_by, 0);
+  if (o.status === "READY") return past(o.ready_at, o.rider_id ? 20 : 3);
+  return past(o.picked_up_at, 45);
+}
+
+function Detail({ order, acts, reload }: { order: Order; acts: boolean; reload: () => Promise<void> }) {
+  const set = async (status: Status, question: string) => {
+    const reason = prompt(question)?.trim();
+    if (!reason) return;
+    await api("ADMIN", `/orders/${order.id}/status`, { body: { status, reason } });
+    await reload();
+  };
   const [delay, setDelay] = useState<Delay | null>(null);
   const [problem, setProblem] = useState("");
   const times: [string, string | null][] = [
     ["Placed", order.created_at],
     ["Accepted", order.accepted_at],
+    ["Food promised by", order.ready_by],
     ["Ready", order.ready_at],
     ["Picked up", order.picked_up_at],
   ];
@@ -163,6 +181,23 @@ function Detail({ order }: { order: Order }) {
       >
         Why is it late?
       </button>
+      {acts && order.status !== "PICKED_UP" && (
+        <Action className="quiet danger" run={() => set("CANCELLED", "Why are you cancelling? The customer will see this.")}>
+          Cancel order
+        </Action>
+      )}
+      {acts && order.status === "PICKED_UP" && (
+        <Action
+          className="secondary"
+          run={async () => {
+            if (!confirm("Only do this once the customer or rider has confirmed it. Mark as delivered?")) return;
+            await api("ADMIN", `/orders/${order.id}/status`, { body: { status: "DELIVERED" } });
+            await reload();
+          }}
+        >
+          Mark as delivered
+        </Action>
+      )}
       <Problem>{problem}</Problem>
       {delay && (
         <div className="delay">

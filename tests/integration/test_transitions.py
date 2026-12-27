@@ -68,7 +68,6 @@ def test_ready_records_dispatch_work_without_doing_it(shop: Shop) -> None:
         ("PLACED", "restaurant", "DELIVERED"),
         ("READY", "restaurant", "ACCEPTED"),
         ("ACCEPTED", "customer", "CANCELLED"),
-        ("PLACED", "restaurant", "CANCELLED"),
         ("PICKED_UP", "admin", "CANCELLED"),
         ("DELIVERED", "rider", "PICKED_UP"),
         ("DELIVERED", "admin", "CANCELLED"),
@@ -193,5 +192,8 @@ def test_admin_override_is_recorded(shop: Shop) -> None:
     assert (unassigned.status_code, code(unassigned)) == (409, "RIDER_UNAVAILABLE")
     with transaction() as session:
         events = session.scalars(select(OrderEvent).where(OrderEvent.actor_type == "ADMIN")).all()
-    assert [e.details for e in events] == [{"admin_override": True}] * 2
+    assert [e.details for e in events] == [
+        {"admin_override": True, "preparation_minutes": 20},
+        {"admin_override": True},
+    ]
     assert {str(e.actor_user_id) for e in events} == {shop.admin["id"]}

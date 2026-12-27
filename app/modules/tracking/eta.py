@@ -34,13 +34,19 @@ def distance_km(a: Point, b: Point) -> float:
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(min(1.0, h)))
 
 
+def road_minutes(straight_km: float) -> float:
+    """Riding time over a straight-line distance."""
+    settings = get_settings()
+    road_km = straight_km * settings.eta_road_distance_multiplier
+    return road_km / settings.eta_default_speed_kmph * 60
+
+
 def estimate(rider: Point, restaurant: Point, customer: Point, *, picked_up: bool) -> Estimate:
     """Time until delivery. Before pickup that includes the restaurant leg and handling time."""
     settings = get_settings()
 
     def travel_minutes(start: Point, end: Point) -> float:
-        road_km = distance_km(start, end) * settings.eta_road_distance_multiplier
-        return road_km / settings.eta_default_speed_kmph * 60
+        return road_minutes(distance_km(start, end))
 
     if picked_up:
         total = travel_minutes(rider, customer)

@@ -59,6 +59,11 @@ celery_app.conf.update(
             "schedule": 60.0,
             "options": {"expires": 30},
         },
+        "cancel-overdue-orders": {
+            "task": "orders.cancel_overdue",
+            "schedule": 10.0,
+            "options": {"expires": 10},
+        },
         "clean-up-sign-ins": {
             "task": "auth.cleanup",
             "schedule": 3600.0,

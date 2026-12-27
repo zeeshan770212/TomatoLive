@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse
 
-from app.api.types import errors
+from app.api.types import Limit, errors
 from app.errors import BadRequestError, InvalidInputError
 from app.infrastructure.database import transaction
 from app.models import Order
@@ -66,16 +66,22 @@ def quote_order(body: CreateOrderRequest, customer: CurrentCustomer) -> QuoteRes
     return creation.quote(customer, body)
 
 
-@router.get("", summary="List your orders", responses=errors(401))
+@router.get("", summary="List your orders", responses=errors(401, 404))
 def list_orders(
     user: CurrentUser,
     active: Annotated[
         bool | None, Query(description="Only unfinished (`true`) or finished (`false`) orders")
     ] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    limit: Limit = 50,
+    after: Annotated[
+        uuid.UUID | None, Query(description="The last order of the previous page")
+    ] = None,
 ) -> OrdersResponse:
-    """Newest first. Customers, restaurants, and riders see their own; admins see all."""
-    return OrdersResponse(orders=listing.list_orders(user, active, limit))
+    """Newest first. Customers, restaurants, and riders see their own; admins see all.
+
+    New orders do not shift the pages, because each starts from an order, not from a count.
+    """
+    return listing.list_orders(user, active, limit, after)
 
 
 @router.get("/{order_id}", summary="Read an order", responses=errors(401, 403, 404))
@@ -105,7 +111,10 @@ def update_status(
     """`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`.
 
     The restaurant accepts (after payment) and marks ready; the assigned rider picks up and
-    delivers. Customers may cancel while `PLACED`; restaurants while `ACCEPTED` or `READY`.
+    delivers. Customers may cancel while `PLACED`; restaurants while `PLACED`, `ACCEPTED`,
+    or `READY`. Orders that wait too long are cancelled by the system.
     Repeating the current status returns the order unchanged.
     """
-    return transitions.change_status(user, order_id, body.status, body.reason)
+    return transitions.change_status(
+        user, order_id, body.status, body.reason, body.preparation_minutes
+    )
