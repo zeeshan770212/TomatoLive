@@ -13,6 +13,7 @@ from app.infrastructure.limits import forgive, guard
 from app.models import Restaurant, Rider, User
 from app.modules.auth import codes, sessions, two_step
 from app.modules.auth.dependencies import Principal
+from app.modules.auth.google import Person, SignInProblem
 from app.modules.auth.schemas import (
     PartnerRegistration,
     ProfileChange,
@@ -63,6 +64,35 @@ def customer_sign_in(request_id: uuid.UUID, code: str, device: str | None) -> Si
         user = _find(session, confirmed.email, "CUSTOMER")
         assert user is not None
         _refuse_blocked(user)
+        return sessions.start(session, user, device)
+
+
+# --- Everyone but staff: Google
+
+
+def google_sign_in(role: str, person: Person, device: str | None) -> SignedIn:
+    """Finds the account by Google's ID, else by the address, else opens one."""
+    with transaction() as session:
+        by_google = select(User).where(User.google_subject == person.subject, User.role == role)
+        user = session.scalar(by_google.with_for_update())
+        if user is None:
+            if not person.email_is_theirs:
+                raise SignInProblem("email")
+            session.execute(
+                insert(User)
+                .values(email=person.email, role=role, google_subject=person.subject)
+                .on_conflict_do_nothing()
+            )
+            user = _find(session, person.email, role)
+            if user is None:
+                raise SignInProblem("failed")
+            session.refresh(user, with_for_update=True)
+            if user.google_subject not in (None, person.subject):
+                raise SignInProblem("taken")
+            user.google_subject = person.subject
+        if not user.is_active:
+            raise SignInProblem("blocked")
+        user.full_name = user.full_name or person.name
         return sessions.start(session, user, device)
 
 
@@ -234,6 +264,8 @@ def profile(principal: Principal) -> ProfileResponse:
             "rider_id": principal.rider_id,
             "approval_status": business.approval_status if business else None,
             "review_note": business.review_note if business else None,
+            "has_password": user.password_hash is not None,
+            "has_google": user.google_subject is not None,
         }
     )
 

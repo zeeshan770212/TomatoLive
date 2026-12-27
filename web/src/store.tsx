@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { type Line, sameLine } from "./basket";
-import { type Address, api, type Point, type SessionState, usePoll, useSession } from "./api";
+import { type Address, api, type Me, type Point, type SessionState, usePoll, useSession } from "./api";
 
 /** Where to deliver: an area picked while browsing, or a saved address (which has an id). */
 export type Place = Point & { id?: string; label: string; address: string };
@@ -8,6 +8,8 @@ type Cart = { restaurant: { id: string; name: string }; lines: Line[] };
 
 type Store = {
   session: SessionState;
+  me: Me | null;
+  reloadMe: () => Promise<void>;
   place: Place | null;
   setPlace: (place: Place | null) => void;
   picking: boolean;
@@ -42,6 +44,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [place, placeNow] = useState(() => saved<Place>(PLACE));
   const [cart, cartNow] = useState(() => saved<Cart>(CART));
   const [picking, setPicking] = useState(false);
+  const account = usePoll<Me>("CUSTOMER", session === "in" ? "/auth/me" : null);
+  const me = session === "in" ? account.data : null;
   const list = usePoll<{ addresses: Address[] }>("CUSTOMER", session === "in" ? "/customer/addresses" : null);
   const addresses = session === "in" ? (list.data?.addresses ?? null) : null;
 
@@ -89,10 +93,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(
     () => ({
-      session, place, setPlace, picking, setPicking, addresses, reloadAddresses: list.reload, cart, setCart, put,
+      session, me, reloadMe: account.reload, place, setPlace, picking, setPicking, addresses, reloadAddresses: list.reload, cart, setCart, put,
       count: (cart?.lines ?? []).reduce((sum, l) => sum + l.count, 0),
     }),
-    [session, place, setPlace, picking, addresses, list.reload, cart, setCart, put],
+    [session, me, account.reload, place, setPlace, picking, addresses, list.reload, cart, setCart, put],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

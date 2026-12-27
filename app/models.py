@@ -107,6 +107,7 @@ class User(Base):
             unique=True,
             postgresql_where=text("email IS NOT NULL"),
         ),
+        Index("uq_users_google_role", "google_subject", "role", unique=True),
         # Set for staff, and only for staff.
         CheckConstraint("(role = 'ADMIN') = (staff_role IS NOT NULL)", name="staff_have_a_role"),
         CheckConstraint(
@@ -118,6 +119,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(320))
     phone: Mapped[str | None] = mapped_column(String(32))
     password_hash: Mapped[str | None] = mapped_column(Text)
+    google_subject: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
     staff_role: Mapped[str | None] = mapped_column(String(20))
     full_name: Mapped[str | None] = mapped_column(String(120))

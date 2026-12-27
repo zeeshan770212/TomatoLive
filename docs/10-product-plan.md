@@ -49,7 +49,7 @@ rider locations in Redis, live tracking with ETA, signed webhooks, grounded AI s
 
 | Area | M | L |
 |---|---|---|
-| Account | Phone or email code sign-in, password reset, profile, saved addresses, delete account | Social sign-in |
+| Account | Phone or email code sign-in, password reset, sign-in with Google, profile, saved addresses, delete account | Sign-in with Apple |
 | Discover | Restaurants that deliver to me, search by dish or restaurant, filters (veg, cuisine, rating, time), open or closed, photos | Recommendations, collections |
 | Order | Menu categories, sizes and add-ons, veg marks, cart kept across devices, itemised bill, coupons, tip, delivery instructions, reorder | Scheduled and group orders |
 | Pay | UPI and card through a gateway, retry a failed payment, cash on delivery, refund status, invoice | Wallet, membership |

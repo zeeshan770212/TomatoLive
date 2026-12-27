@@ -265,6 +265,10 @@ The following are the initial configuration contract. Values are defaults for lo
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | No | How long an unused session lasts; staff sessions always last 12 hours |
 | `DATA_ENCRYPTION_KEY` | empty | Production | Encrypts authenticator secrets; without it, `JWT_SECRET_KEY` stands in |
 | `EMAIL_PROVIDER` | `log` | Production: `smtp` | `smtp`, or `log` to write emails, codes included, to the log |
+| `PUBLIC_URL` | `http://localhost:8000` | No | The address people open, without a path; Google sends them back to it |
+| `GOOGLE_CLIENT_ID` | empty | No | Turns on sign-in with Google, together with the secret |
+| `GOOGLE_CLIENT_SECRET` | empty | Yes | From the same OAuth client in Google Cloud |
+| `GOOGLE_ISSUER_URL` | `https://accounts.google.com` | No | Changed only to test against a stand-in |
 | `EMAIL_FROM` | `Tomato Live <hello@tomato-live.invalid>` | No | Sender of every email |
 | `SMTP_HOST` | `localhost` | With `smtp` | Mail server; Compose uses its local inbox, `mailpit` |
 | `SMTP_PORT` | `1025` | No | Mail server port |

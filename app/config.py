@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     data_encryption_key: SecretStr | None = None
     password_hash_scheme: Literal["argon2id"] = "argon2id"
 
+    public_url: str = Field("http://localhost:8000", pattern=r"^https?://[^/\s]+/?$")
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_issuer_url: str = Field("https://accounts.google.com", pattern=r"^https?://\S+[^/\s]$")
+
     payment_webhook_secret: SecretStr
     payment_webhook_tolerance_seconds: int = Field(300, ge=1)
 
@@ -135,6 +140,12 @@ class Settings(BaseSettings):
             self.email_provider == "smtp" and self.smtp_starttls
         ):
             raise ValueError("Production requires EMAIL_PROVIDER=smtp and SMTP_STARTTLS=true")
+        if (
+            self.app_env == "production"
+            and self.google_client_id
+            and not self.public_url.startswith("https://")
+        ):
+            raise ValueError("Google sign-in in production requires an https:// PUBLIC_URL")
         # The brief fixes both values, so a stray override must not reach the evaluators.
         if self.app_env == "evaluation" and (
             self.dispatch_offer_timeout_seconds != 30 or self.rider_offline_seconds != 60

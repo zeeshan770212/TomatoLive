@@ -1,6 +1,7 @@
 import qrcode from "qrcode-generator";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
+import { useStore } from "../store";
 import { api, ended, PORTAL, type Role, signIn, useSession } from "../api";
 import { Table } from "../art";
 import { Form, Icon, type IconName, Logo, useTitle } from "../ui";
@@ -64,12 +65,81 @@ export function Guard({ role, children }: { role: Exclude<Role, "CUSTOMER">; chi
                   : "Your session has ended. Sign in again."}
               </p>
             )}
+            <GoogleProblem />
             {role === "ADMIN" ? <StaffDoor /> : <PartnerDoor role={role} />}
             <Link to="/">Order food instead</Link>
           </>
         )}
       </main>
     </div>
+  );
+}
+
+const PROBLEM: Record<string, string> = {
+  cancelled: "Google sign-in was cancelled.",
+  expired: "That took too long, or this browser blocks cookies. Try again.",
+  blocked: "This account is blocked. Contact support.",
+  email: "Google can't vouch for that email address. Sign in with your email instead.",
+  taken: "This email is linked to another Google account. Sign in with your email instead.",
+  failed: "Google sign-in didn't work. Try again, or use your email.",
+};
+
+function GoogleProblem() {
+  const [params] = useSearchParams();
+  const problem = params.get("problem");
+  return problem && <p className="notice" role="alert">{Object.hasOwn(PROBLEM, problem) ? PROBLEM[problem] : PROBLEM.failed}</p>;
+}
+
+let options: Promise<{ google: boolean }> | undefined;
+
+/** Appears only where the server has Google sign-in switched on. */
+function GoogleButton({ door, next = "/" }: { door: string; next?: string }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    options ??= api<{ google: boolean }>(null, "/auth/options");
+    options.then(
+      (o) => setOn(o.google),
+      () => (options = undefined),
+    );
+  }, []);
+  if (!on) return null;
+  return (
+    <>
+      <a className="google" href={`/api/auth/google/start?${new URLSearchParams({ portal: door, next })}`}>
+        <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+        </svg>
+        Continue with Google
+      </a>
+      <p className="or">or use your email</p>
+    </>
+  );
+}
+
+/** Asked once: the restaurant and the rider need to know whose food it is. */
+export function Welcome() {
+  const { reloadMe } = useStore();
+  return (
+    <>
+      <h1>What's your name?</h1>
+      <p>The restaurant and your rider see your first name on the order.</p>
+      <Form
+        submit="Continue"
+        run={async (v) => {
+          await api("CUSTOMER", "/auth/me", { method: "PATCH", body: { name: v.name, phone: v.phone || undefined } });
+          await reloadMe();
+        }}
+      >
+        <label>
+          Full name
+          <input name="name" autoComplete="name" maxLength={120} required autoFocus />
+        </label>
+        <PhoneField optional />
+      </Form>
+    </>
   );
 }
 
@@ -89,6 +159,13 @@ function Offline() {
 export function Members({ children }: { children: ReactNode }) {
   const state = useSession("CUSTOMER");
   const { pathname } = useLocation();
+  const { me } = useStore();
+  if (state === "in" && me && !me.name)
+    return (
+      <main className="band signin">
+        <Welcome />
+      </main>
+    );
   if (state === "in") return children;
   if (state === "loading") return <main className="band results" aria-busy="true" />;
   if (state === "offline")
@@ -104,7 +181,14 @@ export function Login() {
   const state = useSession("CUSTOMER");
   const [params] = useSearchParams();
   useTitle("Sign in");
+  const { me } = useStore();
   const next = params.get("next") ?? "/";
+  if (state === "in" && !me?.name)
+    return (
+      <main className="band signin" aria-busy={!me}>
+        {me && <Welcome />}
+      </main>
+    );
   // Only ever a page of this site, whatever the link said.
   if (state === "in") return <Navigate to={/^\/(?![/\\])/.test(next) ? next : "/"} replace />;
   return (
@@ -114,7 +198,8 @@ export function Login() {
       ) : (
         <>
           {ended.has("CUSTOMER") && <p className="notice">Your session has ended. Sign in again.</p>}
-          <CustomerDoor />
+          <GoogleProblem />
+          <CustomerDoor next={next} />
         </>
       )}
     </main>
@@ -167,7 +252,7 @@ function PasswordField({ fresh, name = "password", label }: { fresh?: boolean; n
   );
 }
 
-function CustomerDoor() {
+function CustomerDoor({ next }: { next: string }) {
   const [sent, setSent] = useState<{ email: string; id: string } | null>(null);
   if (sent)
     return (
@@ -185,7 +270,8 @@ function CustomerDoor() {
   return (
     <>
       <h1>Sign in or create an account</h1>
-      <p>Enter your email and we'll send you a code. There's no password to remember.</p>
+      <p>There's no password to remember. With email, we send you a code each time.</p>
+      <GoogleButton door="customer" next={next} />
       <Form
         submit="Email me a code"
         run={async (v) => {
@@ -242,6 +328,7 @@ function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
             <li key={s}>{s}</li>
           ))}
         </ol>
+        <GoogleButton door={door} />
         <Form
           submit="Create account"
           run={async (v) => {
@@ -266,6 +353,7 @@ function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
   return (
     <>
       <h1>{text.title}</h1>
+      <GoogleButton door={door} />
       <Form submit="Sign in" run={(v) => signIn(`/auth/${door}/login`, v)}>
         <EmailField />
         <PasswordField />
@@ -282,10 +370,10 @@ function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
   );
 }
 
-export function PhoneField({ value }: { value?: string | null }) {
+export function PhoneField({ value, optional }: { value?: string | null; optional?: boolean }) {
   return (
     <label>
-      Mobile number
+      Mobile number{optional && ", if you like"}
       <input
         name="phone"
         type="tel"
@@ -293,7 +381,7 @@ export function PhoneField({ value }: { value?: string | null }) {
         placeholder="98765 43210"
         defaultValue={value?.replace("+91", "") ?? undefined}
         maxLength={20}
-        required
+        required={!optional}
       />
     </label>
   );

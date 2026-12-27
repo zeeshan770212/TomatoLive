@@ -30,7 +30,7 @@ function deviceName(agent: string | null) {
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-export function Account({ role, children }: { role: Role; children?: React.ReactNode }) {
+export function Account({ role, onSaved, children }: { role: Role; onSaved?: () => void; children?: React.ReactNode }) {
   const me = usePoll<Me>(role, "/auth/me");
   const devices = usePoll<{ sessions: Device[] }>(role, "/auth/sessions");
   const [saved, setSaved] = useState("");
@@ -45,24 +45,32 @@ export function Account({ role, children }: { role: Role; children?: React.React
             {me.data.email}
             {me.data.staff_role && `, ${me.data.staff_role.toLowerCase().replace("_", " ")}`}
           </p>
+          {me.data.has_google && <p>You can sign in with Google.</p>}
           <Form
             submit="Save"
             run={async (v) => {
-              await api(role, "/auth/me", { method: "PATCH", body: v });
+              await api(role, "/auth/me", { method: "PATCH", body: { name: v.name, phone: v.phone || undefined } });
               setSaved("profile");
+              onSaved?.();
             }}
           >
             <label>
               Name
               <input name="name" autoComplete="name" defaultValue={me.data.name ?? ""} maxLength={120} required />
             </label>
-            <PhoneField value={me.data.phone} />
+            <PhoneField value={me.data.phone} optional={role === "CUSTOMER"} />
           </Form>
           {saved === "profile" && <p role="status">Saved.</p>}
         </section>
       )}
       {children}
-      {role !== "CUSTOMER" && (
+      {me.data && role !== "CUSTOMER" && !me.data.has_password && (
+        <section>
+          <h2>Password</h2>
+          <p>You sign in with Google, so you don't need one. To add one, sign out and choose "Forgot password".</p>
+        </section>
+      )}
+      {role !== "CUSTOMER" && me.data?.has_password && (
         <section>
           <h2>Password</h2>
           <Form

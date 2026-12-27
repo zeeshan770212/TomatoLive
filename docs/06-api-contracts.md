@@ -167,6 +167,8 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/auth/customer/code`, `/customer/verify` | Email a code; exchange it for a session, creating the account the first time |
+| `GET` | `/api/auth/options` | Whether Google sign-in is switched on |
+| `GET` | `/api/auth/google/start`, `/google/callback` | Pages, not API calls: to Google and back, for customers, restaurants, and riders |
 | `POST` | `/api/auth/{portal}/register`, `/{portal}/confirm` | Open a partner account; it exists once the emailed code comes back |
 | `POST` | `/api/auth/{portal}/login` | Restaurants and riders: email and password |
 | `POST` | `/api/auth/staff/login`, `/staff/two-step` | Staff: password, then a code from the authenticator app |

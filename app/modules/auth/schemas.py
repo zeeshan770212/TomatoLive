@@ -45,6 +45,10 @@ NewPassword = Annotated[str, Field(min_length=10, max_length=128)]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
 
 
+class SignInOptions(BaseModel):
+    google: bool
+
+
 class EmailRequest(BaseModel):
     email: Email
 
@@ -129,6 +133,8 @@ class ProfileResponse(BaseModel):
         description="Restaurants and riders only; null until they apply"
     )
     review_note: str | None
+    has_password: bool
+    has_google: bool = Field(description="Has signed in with Google")
 
 
 class SessionResponse(BaseModel):

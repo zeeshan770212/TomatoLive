@@ -7,6 +7,7 @@ import { StoreProvider, useStore } from "../store";
 import { Action, BillRows, bySection, FoodMark, hour, Icon, km, metres, More, Problem, rupees, Stepper, useTitle } from "../ui";
 import { Account } from "./Account";
 import { ChooseDialog } from "./Choices";
+import { Welcome } from "./Doors";
 import { HEADLINE } from "./Orders";
 import { AddressChoices, AddressDialog, PlacePicker, SavedAddresses } from "./Places";
 
@@ -56,7 +57,7 @@ function SearchBox({ big }: { big?: boolean }) {
 }
 
 function Navbar() {
-  const { place, setPicking, count, session } = useStore();
+  const { place, setPicking, count, session, me } = useStore();
   const { pathname } = useLocation();
   return (
     <header className="navbar">
@@ -84,9 +85,9 @@ function Navbar() {
                 <Icon name="receipt" />
                 <span>Orders</span>
               </NavLink>
-              <NavLink to="/account">
+              <NavLink to="/account" aria-label="Your account">
                 <Icon name="user" />
-                <span>Account</span>
+                <span className="who">{me?.name?.split(" ")[0] ?? "Account"}</span>
               </NavLink>
             </>
           ) : (
@@ -541,7 +542,7 @@ export function NotFound() {
 }
 
 export function Checkout() {
-  const { cart, session } = useStore();
+  const { cart, session, me } = useStore();
   useTitle("Checkout");
   if (!cart)
     return (
@@ -553,6 +554,12 @@ export function Checkout() {
             Find a restaurant
           </Link>
         </div>
+      </main>
+    );
+  if (me && !me.name)
+    return (
+      <main className="band signin">
+        <Welcome />
       </main>
     );
   return session === "loading" ? <main className="band results" aria-busy="true" /> : <CheckoutForm key={cart.restaurant.id} />;
@@ -751,8 +758,9 @@ function CouponBox({ code, choose, problem }: { code: string; choose: (code: str
 
 export function CustomerAccount() {
   useTitle("Your account");
+  const { reloadMe } = useStore();
   return (
-    <Account role="CUSTOMER">
+    <Account role="CUSTOMER" onSaved={reloadMe}>
       <SavedAddresses />
     </Account>
   );

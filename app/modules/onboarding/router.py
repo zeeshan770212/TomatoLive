@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.types import GeoLatitude, Longitude, UtcDatetime, errors, text
-from app.errors import ConflictError, NotFoundError
+from app.errors import BadRequestError, ConflictError, NotFoundError
 from app.infrastructure.database import transaction
 from app.models import Restaurant, Rider, User
 from app.modules.auth.dependencies import Principal, require
@@ -111,7 +111,7 @@ def restaurant_application(owner: Owner) -> RestaurantApplicationStatus:
 @router.put(
     "/restaurant/application",
     summary="Apply to sell, or correct an application",
-    responses=errors(401, 403, 409),
+    responses=errors(400, 401, 403, 409),
 )
 def apply_as_restaurant(body: RestaurantApplication, owner: Owner) -> RestaurantApplicationStatus:
     """Can be changed until it is approved. The menu can be prepared while waiting."""
@@ -141,7 +141,7 @@ def rider_application(rider: RiderUser) -> RiderApplicationStatus:
 @router.put(
     "/rider/application",
     summary="Apply to ride, or correct an application",
-    responses=errors(401, 403, 409),
+    responses=errors(400, 401, 403, 409),
 )
 def apply_as_rider(body: RiderApplication, rider: RiderUser) -> RiderApplicationStatus:
     with transaction() as session:
@@ -159,7 +159,9 @@ def apply_as_rider(body: RiderApplication, rider: RiderUser) -> RiderApplication
 
 def _lock_account(session: Session, principal: Principal) -> None:
     """So that two submissions, or a submission and a decision, cannot overlap."""
-    session.get_one(User, principal.user_id, with_for_update=True)
+    user = session.get_one(User, principal.user_id, with_for_update=True)
+    if not user.full_name or not user.phone:  # Google gives a name at most
+        raise BadRequestError("Add your name and mobile number first", code="PROFILE_INCOMPLETE")
 
 
 def _reopen(session: Session, row: Restaurant | Rider) -> None:

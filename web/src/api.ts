@@ -19,6 +19,8 @@ export type Me = {
   restaurant_id: string | null;
   restaurant: ({ name: string; address: string } & Point) | null;
   rider_id: string | null;
+  has_password: boolean;
+  has_google: boolean;
 };
 export type Restaurant = {
   id: string;
@@ -146,6 +148,12 @@ export const ended = new Set<Role>();
 const mark = (role: Role) => `tomato-live:session:${role}`;
 // Earlier versions kept tokens and an address here.
 for (const old of [...Object.keys(PORTAL), "address"]) localStorage.removeItem(`tomato-live:${old}`);
+// Google sent the browser back with a new session in the cookie; the first request picks it up.
+if (location.hash === "#signed-in") {
+  const door = location.pathname.split("/")[1];
+  localStorage.setItem(mark(door === "restaurant" ? "RESTAURANT" : door === "rider" ? "RIDER" : "CUSTOMER"), "1");
+  history.replaceState(history.state, "", location.pathname + location.search);
+}
 const changed = () => window.dispatchEvent(new Event("session"));
 
 export function adopt(reply: Token) {

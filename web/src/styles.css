@@ -496,3 +496,9 @@ td small { display: block; color: var(--soft); }
 .coming { display: grid; color: var(--veg); }
 .coming b { font-size: 1.7rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .wait.here { background: #e5f2e6; padding: 0.45rem 0.7rem; border-radius: 8px; }
+
+.google { display: flex; align-items: center; justify-content: center; gap: 0.7rem; width: 100%; min-height: 48px; border: 1px solid #747775; border-radius: 12px; background: #fff; color: #1f1f1f; font-weight: 600; text-decoration: none; }
+.google:hover { background: #f7f8f8; }
+.or { width: 100%; display: flex; align-items: center; gap: 0.8rem; font-size: 0.92rem; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.who { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

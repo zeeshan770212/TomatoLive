@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type Me, type Point, usePoll } from "../api";
 import { LiveMap } from "../LiveMap";
 import { Form } from "../ui";
+import { PhoneField } from "./Doors";
 
 type Application = {
   name: string;
@@ -65,15 +66,37 @@ function Details({ me, exists, onSent }: { me: Me; exists: boolean; onSent: () =
   const before = usePoll<Application>(me.role, exists ? path : null).data;
   if (exists && !before) return null;
   return kitchen ? (
-    <RestaurantDetails before={before} path={path} onSent={onSent} />
+    <RestaurantDetails me={me} before={before} path={path} onSent={onSent} />
   ) : (
-    <RiderDetails before={before} path={path} onSent={onSent} />
+    <RiderDetails me={me} before={before} path={path} onSent={onSent} />
   );
 }
 
-type FormProps = { before: Application | null; path: string; onSent: () => Promise<void> };
+type FormProps = { me: Me; before: Application | null; path: string; onSent: () => Promise<void> };
 
-function RestaurantDetails({ before, path, onSent }: FormProps) {
+const known = (me: Me) => !!me.name && !!me.phone;
+
+/** Google tells us a name at most, so ask for what is missing. */
+function Person({ me, label }: { me: Me; label: string }) {
+  if (known(me)) return null;
+  return (
+    <>
+      <label>
+        {label}
+        <input name="person" autoComplete="name" defaultValue={me.name ?? ""} maxLength={120} required />
+      </label>
+      <PhoneField value={me.phone} />
+    </>
+  );
+}
+
+/** Saves the person first and returns the fields about the business. */
+async function savePerson(me: Me, { person, phone, ...rest }: Record<string, string>) {
+  if (!known(me)) await api(me.role, "/auth/me", { method: "PATCH", body: { name: person, phone } });
+  return rest;
+}
+
+function RestaurantDetails({ me, before, path, onSent }: FormProps) {
   const [place, setPlace] = useState<Point | null>(before);
   return (
     <>
@@ -82,11 +105,12 @@ function RestaurantDetails({ before, path, onSent }: FormProps) {
         submit="Send for approval"
         run={async (v) => {
           if (!place) throw new Error("Tap the map to show where riders should collect.");
-          const body = { ...v, tax_number: v.tax_number || null, lat: place.lat, lng: place.lng };
+          const body = { ...(await savePerson(me, v)), tax_number: v.tax_number || null, lat: place.lat, lng: place.lng };
           await api("RESTAURANT", path, { method: "PUT", body });
           await onSent();
         }}
       >
+        <Person me={me} label="Owner's name" />
         <label>
           Restaurant name
           <input name="name" defaultValue={before?.name} maxLength={200} required />
@@ -125,7 +149,7 @@ const VEHICLES = [
   ["BICYCLE", "Bicycle"],
 ] as const;
 
-function RiderDetails({ before, path, onSent }: FormProps) {
+function RiderDetails({ me, before, path, onSent }: FormProps) {
   const [vehicle, setVehicle] = useState(before?.vehicle_type ?? "SCOOTER");
   return (
     <>
@@ -133,10 +157,11 @@ function RiderDetails({ before, path, onSent }: FormProps) {
       <Form
         submit="Send for approval"
         run={async (v) => {
-          await api("RIDER", path, { method: "PUT", body: { ...v, vehicle_type: vehicle } });
+          await api("RIDER", path, { method: "PUT", body: { ...(await savePerson(me, v)), vehicle_type: vehicle } });
           await onSent();
         }}
       >
+        <Person me={me} label="Your name" />
         <fieldset className="choices">
           <legend>Vehicle</legend>
           {VEHICLES.map(([value, label]) => (

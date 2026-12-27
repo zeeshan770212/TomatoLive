@@ -244,6 +244,8 @@ Goal: create a reproducible Python project and a minimal application that can be
 - Stack traces and secrets are never returned to clients.
 - Logs include request/task correlation and process/service identity.
 
+**Google sign-in status (2026-12-27): built, tested locally.** Customers, restaurants, and riders can continue with Google or use email as before, and customers are asked for their name. 639 tests pass, on the Mac and on Linux. It was tried in the browser against a stand-in for Google; the real one needs the owner's OAuth client.
+
 **Maps status (2026-12-27): built, tested locally.** Rider and customer maps draw the route along roads, stay on the rider, and can be zoomed and re-centred. Restaurants see a countdown to the rider's arrival. 614 tests pass. One delivery was followed on all three screens at once, including a wrong turn, using the public OSRM demo server.
 
 **Waiting orders status (2026-12-27): built, tested locally.** Restaurants can decline an order and promise a preparation time, orders that wait too long are cancelled (Document 03, Section 8.8), and long lists come in pages. 603 tests pass on macOS and Linux, including acceptances racing the timeout. In a run of 300 orders in 2 minutes with 100 riders, all 300 were delivered, none was timed out, and none went to two riders. The screens were checked by hand.

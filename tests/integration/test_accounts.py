@@ -723,6 +723,9 @@ def test_support_staff_look_but_do_not_touch(shop: Shop) -> None:
 # --- Every route against every wrong caller
 
 PUBLIC = {
+    ("GET", "/api/auth/options"),
+    ("GET", "/api/auth/google/start"),
+    ("GET", "/api/auth/google/callback"),
     ("POST", "/api/auth/customer/code"),
     ("POST", "/api/auth/customer/verify"),
     ("POST", "/api/auth/staff/login"),

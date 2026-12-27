@@ -13,7 +13,7 @@ a rider also orders dinner. A session from one door never works at another.
 |---|---|---|---|---|
 | Page | `/customer` | `/restaurant` | `/rider` | `/ops` |
 | Who can join | Anyone | Anyone may apply | Anyone may apply | Invited by a super admin |
-| Sign in with | Code sent by email, no password | Email and password | Email and password | Password, then an authenticator app |
+| Sign in with | Google, or a code sent by email | Google, or email and password | Google, or email and password | Password, then an authenticator app |
 | Before working | Nothing | Confirm email, send business details, be approved | Confirm email, send vehicle details, be approved | Set a password and link the app |
 | Devices | Any number | Any number | One; signing in on a new phone signs out the old | Any number |
 | Session length without use | 30 days | 30 days | 30 days | 12 hours |
@@ -71,6 +71,22 @@ actors are created approved.
 - The staff second step is a standard 30-second authenticator code. Its secret is encrypted in the
   database, and a code cannot be used twice.
 
+## 5a. Sign-in with Google
+
+OpenID Connect, authorization code flow with PKCE. The server talks to Google; the browser never
+holds a Google token. The button shows only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
+
+- **One attempt, one browser:** `state`, `nonce`, and the PKCE secret live in an encrypted cookie for
+  10 minutes and are used once.
+- **Checked in the signed reply:** signature, issuer, audience, expiry, and `nonce`.
+- **Which account:** the one with Google's permanent ID; else the one with the same email at that
+  door; else a new one. It is not joined by email if another Google account is already linked.
+- **Which emails:** only those Google itself runs (Gmail, or a business on Google Workspace). For any
+  other, Google knows only that the person could once read that mailbox, so they use the email way.
+- **Staff cannot use it.** They always need the password and the authenticator app.
+- **Names:** Google's name is used when the account has none. Customers without a name are asked for
+  one before their first order. Restaurants and riders cannot apply without a name and a phone number.
+
 ## 6. Limits
 
 | Limit | Value |
@@ -87,7 +103,7 @@ be counted. Tokens from the evaluation hook get ten times the ordinary limits.
 
 | Table | Change |
 |---|---|
-| `users` | Name, staff role, encrypted second-step secret; email unique per role; phone no longer unique |
+| `users` | Google ID (one account per door), name, staff role, encrypted second-step secret; email unique per role; phone no longer unique |
 | `restaurants`, `riders` | Approval status, licence and tax or vehicle details, reviewer, note |
 | `auth_sessions` | New: hashed refresh token, device, last use, expiry, revocation |
 | `auth_codes` | New: hashed code, purpose, tries, details waiting for confirmation |

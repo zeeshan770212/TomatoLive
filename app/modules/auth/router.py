@@ -1,8 +1,12 @@
+import re
 import uuid
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
 
 from app.api.types import errors
 from app.config import get_settings
@@ -10,7 +14,7 @@ from app.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from app.infrastructure.database import transaction
 from app.infrastructure.email import send_email
 from app.infrastructure.limits import guard
-from app.modules.auth import service, sessions
+from app.modules.auth import google, service, sessions
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.auth.schemas import (
     ROLE_OF,
@@ -28,6 +32,7 @@ from app.modules.auth.schemas import (
     ResetRequest,
     SessionResponse,
     SessionsResponse,
+    SignInOptions,
     TokenResponse,
     TwoStepNeeded,
     TwoStepRequest,
@@ -54,6 +59,10 @@ def _cookie(role: str) -> str:
     return f"tomato_{role.lower()}"
 
 
+def _needs_https(request: Request) -> bool:
+    return request.url.hostname not in ("localhost", "127.0.0.1")
+
+
 def _set_cookie(request: Request, response: Response, result: SignedIn) -> TokenResponse:
     if result.refresh_token:
         response.set_cookie(
@@ -63,7 +72,7 @@ def _set_cookie(request: Request, response: Response, result: SignedIn) -> Token
             path=COOKIE_PATH,
             httponly=True,
             samesite="strict",
-            secure=request.url.hostname not in ("localhost", "127.0.0.1"),
+            secure=_needs_https(request),
         )
     response.headers["Cache-Control"] = "no-store"
     return result.tokens
@@ -112,6 +121,90 @@ def customer_code(body: EmailRequest, tasks: BackgroundTasks) -> CodeSent:
 def customer_verify(body: CodeRequest, finish: Finish, device: Device) -> TokenResponse:
     """The first sign-in creates the account."""
     return finish(service.customer_sign_in(body.request_id, body.code, device))
+
+
+GOOGLE_PATH = "/api/auth/google"
+GOOGLE_COOKIE = "tomato_google"
+DOORS = {"customer": "/login", "restaurant": "/restaurant", "rider": "/rider"}
+
+
+@router.get("/options", summary="Which ways to sign in are switched on")
+def sign_in_options() -> SignInOptions:
+    return SignInOptions(google=google.is_enabled())
+
+
+@router.get(
+    "/google/start",
+    status_code=303,
+    summary="Go to Google to sign in",
+    response_class=RedirectResponse,
+    dependencies=COUNTED,
+    responses=errors(404, 429),
+)
+def google_start(
+    portal: Literal["customer", "restaurant", "rider"],
+    request: Request,
+    next: Annotated[str, Query(max_length=300, description="A page of this site")] = "/",
+) -> RedirectResponse:
+    """Open this as a page, not with a script. Staff cannot use it: they need two steps."""
+    if not google.is_enabled():
+        raise NotFoundError("Sign-in with Google is not switched on")
+    # Never another site, whatever the link said.
+    page = next if re.fullmatch(r"/(?![/\\])[^\x00-\x20\\]*", next) else "/"
+    try:
+        url, cookie = google.begin(portal, page)
+    except (httpx.HTTPError, ValueError, KeyError):
+        return _to_door(portal, page, "failed")
+    response = RedirectResponse(url, 303)
+    response.set_cookie(
+        GOOGLE_COOKIE,
+        cookie,
+        max_age=google.ATTEMPT_SECONDS,
+        path=GOOGLE_PATH,
+        httponly=True,
+        samesite="lax",  # the browser comes back from another site
+        secure=_needs_https(request),
+    )
+    return response
+
+
+@router.get(
+    "/google/callback",
+    status_code=303,
+    summary="Where Google sends the browser back to",
+    response_class=RedirectResponse,
+    dependencies=COUNTED,
+    responses=errors(429),
+)
+def google_callback(
+    request: Request, device: Device, state: str = "", code: str = "", error: str = ""
+) -> RedirectResponse:
+    """Signs in and returns to the page the person came from. The first time opens the account."""
+    attempt = google.read_attempt(request.cookies.get(GOOGLE_COOKIE))
+    if attempt is None:
+        response = _to_door("customer", "/", "expired")
+    elif error or not code:
+        response = _to_door(attempt.portal, attempt.next, "cancelled")
+    else:
+        try:
+            person = google.finish(attempt, state, code)
+            result = service.google_sign_in(ROLE_OF[attempt.portal], person, device)
+        except google.SignInProblem as problem:
+            response = _to_door(attempt.portal, attempt.next, problem.reason)
+        else:
+            response = _to_door(attempt.portal, attempt.next)
+            _set_cookie(request, response, result)
+    response.delete_cookie(GOOGLE_COOKIE, path=GOOGLE_PATH)
+    return response
+
+
+def _to_door(portal: str, page: str, problem: str | None = None) -> RedirectResponse:
+    query = ({"next": page} if portal == "customer" else {}) | (
+        {"problem": problem} if problem else {}
+    )
+    url = DOORS[portal] + (f"?{urlencode(query)}" if query else "")
+    # Tells the page to pick up its new session; the token itself stays in the cookie.
+    return RedirectResponse(url if problem else f"{url}#signed-in", 303)
 
 
 @router.post(

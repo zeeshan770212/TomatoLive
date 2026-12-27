@@ -35,9 +35,9 @@ finishes before the others start. PostgreSQL and Redis are not published to the 
 
 | Who | Page | How they get in | Before they can work |
 |---|---|---|---|
-| Customer | `/login` | A 6-digit code by email, no password | Nothing |
-| Restaurant | `/restaurant` | Email and password | Confirm the email, send food licence details, be approved |
-| Rider | `/rider` | Email and password, one phone at a time | Confirm the email, send vehicle details, be approved |
+| Customer | `/login` | Google, or a 6-digit code by email; no password | Nothing |
+| Restaurant | `/restaurant` | Google, or email and password; one account per restaurant | Confirm the email, send food licence details, be approved |
+| Rider | `/rider` | Google, or email and password; one phone at a time | Confirm the email, send vehicle details, be approved |
 | Staff | `/ops` | Password, then an authenticator app | Be invited by a super admin |
 
 Codes arrive in the local inbox at <http://localhost:8025>. Create the first super admin, then sign
@@ -51,6 +51,18 @@ Support staff can look, operations staff can also approve, suspend, and block, a
 manage the team and read the audit log. Details are in
 [Document 11](docs/11-accounts-and-roles.md). To send real email, set `EMAIL_PROVIDER=smtp` and the
 `SMTP_` settings in `.env`.
+
+### Sign in with Google
+
+Off until you add your own keys. In [Google Cloud](https://console.cloud.google.com/auth/clients):
+
+1. Create a project, then fill in the consent screen as **External** with your app's name.
+2. Create an OAuth client of type **Web application**. Under **Authorized redirect URIs**, add
+   `http://localhost:8000/api/auth/google/callback`. When you deploy, also add
+   `https://your-address/api/auth/google/callback`.
+3. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. On a
+   server, also set `PUBLIC_URL` to its `https://` address. Restart the app.
+4. Under **Audience**, press **Publish app**. Until then only the test users you list can sign in.
 
 ## The web apps
 
