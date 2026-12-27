@@ -169,15 +169,16 @@ dialog .map { height: 260px; border-radius: 14px; }
 .nobody { display: grid; justify-items: start; gap: 0.8rem; padding: clamp(1.5rem, 4vw, 2.6rem); border-radius: 20px; background: var(--wash); margin-bottom: 1.5rem; }
 .nobody p { max-width: 34rem; color: var(--soft); }
 .join { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: clamp(3rem, 6vw, 5rem); }
-.join a { display: grid; gap: 0.5rem; justify-items: start; align-content: start; padding: clamp(1.8rem, 5vw, 3.6rem) max(1rem, (100vw - 1240px) / 2 + 2rem); background: #ffd9cf; color: var(--ink); text-decoration: none; }
-.join a + a { background: #ffe9a8; }
-.join a:first-child { padding-right: 2rem; }
-.join a:last-child { padding-left: clamp(1rem, 4vw, 3.6rem); }
+.join > div { display: grid; gap: 0.5rem; justify-items: start; align-content: start; padding: clamp(1.8rem, 5vw, 3.6rem) max(1rem, (100vw - 1240px) / 2 + 2rem); background: #ffd9cf; color: var(--ink); }
+.join > div + div { background: #ffe9a8; }
+.join > div:first-child { padding-right: 2rem; }
+.join > div:last-child { padding-left: clamp(1rem, 4vw, 3.6rem); }
 .join strong { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; }
 .join p { max-width: 24rem; }
-.join span { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; margin-top: 0.5rem; }
+.join .row { align-items: center; gap: 0.6rem 1.3rem; margin-top: 0.7rem; }
+.join .row a:not(.primary) { color: inherit; font-weight: 700; }
 .footer { background: var(--ink); color: #d8cfca; }
-.footer > div { max-width: 1240px; margin: auto; padding: 2.6rem clamp(1rem, 3vw, 2rem) 3rem; display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 2rem; }
+.footer > div { max-width: 1240px; margin: auto; padding: 2.6rem clamp(1rem, 3vw, 2rem) 3rem; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 2rem; }
 .footer strong { font-size: 1.3rem; font-weight: 800; color: #fff; letter-spacing: -0.03em; }
 .footer p { max-width: 22rem; margin-top: 0.4rem; }
 .footer nav { display: grid; gap: 0.55rem; align-content: start; justify-items: start; }
@@ -232,6 +233,12 @@ dialog .map { height: 260px; border-radius: 14px; }
 .bill > :nth-last-child(-n + 2) { font-weight: 750; font-size: 1.15rem; padding-top: 0.4rem; }
 .signin { max-width: 27rem; display: grid; gap: 1.2rem; align-content: start; justify-items: start; padding-top: clamp(2rem, 8vh, 5rem); }
 .signin form, .door form { width: 100%; }
+.doors { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); }
+.doors a { display: flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 48px; padding: 0 0.4rem; color: var(--soft); font-weight: 600; text-decoration: none; }
+.doors a + a { border-left: 1px solid var(--line); }
+.doors a:hover { color: var(--ink); }
+.doors a:focus-visible { outline-offset: -3px; }
+.doors a[aria-current="page"] { background: var(--blush); color: var(--tomato-deep); }
 .signin p, .door p { overflow-wrap: anywhere; }
 .code { font-weight: 700; font-size: 1.6rem !important; letter-spacing: 0.35em; font-variant-numeric: tabular-nums; }
 .history { max-width: 900px; }
@@ -503,6 +510,7 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
 .group-edit ul { width: 100%; display: grid; gap: 0.5rem; }
 .group-edit li { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 6.6rem auto; gap: 0.5rem; align-items: center; }
 @media (max-width: 560px) {
+  .doors a { flex-direction: column; gap: 0.2rem; padding: 0.5rem 0.2rem; }
   .group-edit .row { flex-wrap: wrap; }
   .group-edit .row > input { flex-basis: 100%; }
   .group-edit li { grid-template-columns: minmax(0, 1fr) 5.5rem auto; }

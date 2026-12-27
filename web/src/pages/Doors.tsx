@@ -1,6 +1,6 @@
 import qrcode from "qrcode-generator";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Link, Navigate, useLocation, useSearchParams } from "react-router";
+import { Link, Navigate, NavLink, useLocation, useSearchParams } from "react-router";
 import { useStore } from "../store";
 import { api, ended, PORTAL, type Role, signIn, useSession } from "../api";
 import { Table } from "../art";
@@ -33,9 +33,22 @@ const SELL: Record<Exclude<Role, "CUSTOMER">, { title: string; points: [IconName
   },
 };
 
+/** The same three doors wherever someone starts, so nobody has to join again to sign in. */
+function Doors() {
+  return (
+    <nav className="doors" aria-label="Sign in as">
+      <NavLink to="/login"><Icon name="user" /> Customer</NavLink>
+      <NavLink to="/restaurant"><Icon name="store" /> Restaurant</NavLink>
+      <NavLink to="/rider"><Icon name="bike" /> Rider</NavLink>
+    </nav>
+  );
+}
+
 /** Shows the app to someone signed in for this role, and that role's own door to everyone else. */
 export function Guard({ role, children }: { role: Exclude<Role, "CUSTOMER">; children: ReactNode }) {
   const state = useSession(role);
+  const [params] = useSearchParams();
+  const joining = params.has("join");
   if (state === "in") return children;
   if (state === "loading") return <div className="door" aria-busy="true" />;
   const sell = SELL[role];
@@ -66,8 +79,8 @@ export function Guard({ role, children }: { role: Exclude<Role, "CUSTOMER">; chi
               </p>
             )}
             <GoogleProblem />
-            {role === "ADMIN" ? <StaffDoor /> : <PartnerDoor role={role} />}
-            <Link to="/">Order food instead</Link>
+            {role === "ADMIN" ? <StaffDoor /> : <PartnerDoor key={`${role}${joining}`} role={role} joining={joining} />}
+            <Link to="/">Back to Tomato Live</Link>
           </>
         )}
       </main>
@@ -269,6 +282,7 @@ function CustomerDoor({ next }: { next: string }) {
     );
   return (
     <>
+      <Doors />
       <h1>Sign in or create an account</h1>
       <p>There's no password to remember. With email, we send you a code each time.</p>
       <GoogleButton door="customer" next={next} />
@@ -287,21 +301,23 @@ function CustomerDoor({ next }: { next: string }) {
 
 const PARTNER = {
   RESTAURANT: {
-    title: "Run your kitchen",
-    join: "Sell on Tomato Live",
+    title: "Restaurant sign-in",
+    join: "Add your restaurant",
+    fresh: "New to Tomato Live?",
     steps: ["Confirm your email", "Tell us about the restaurant and its food licence", "Prepare your menu while we check"],
     person: "Owner's name",
   },
   RIDER: {
-    title: "Ready to ride?",
-    join: "Ride with Tomato Live",
+    title: "Rider sign-in",
+    join: "Become a rider",
+    fresh: "Not riding with us yet?",
     steps: ["Confirm your email", "Tell us about your vehicle", "Go online once we've checked your papers"],
     person: "Your name",
   },
 };
 
-function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
-  const [step, setStep] = useState<"login" | "join" | "confirm" | "forgot">("login");
+function PartnerDoor({ role, joining }: { role: "RESTAURANT" | "RIDER"; joining: boolean }) {
+  const [step, setStep] = useState<"login" | "join" | "confirm" | "forgot">(joining ? "join" : "login");
   const [sent, setSent] = useState("");
   const door = PORTAL[role];
   const text = PARTNER[role];
@@ -322,6 +338,7 @@ function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
   if (step === "join")
     return (
       <>
+        <Doors />
         <h1>{text.join}</h1>
         <ol className="how">
           {text.steps.map((s) => (
@@ -345,27 +362,32 @@ function PartnerDoor({ role }: { role: "RESTAURANT" | "RIDER" }) {
           <EmailField />
           <PasswordField fresh label="Password" />
         </Form>
-        <button className="link" onClick={() => setStep("login")}>
-          I already have an account
-        </button>
+        <p>
+          Already have an account?{" "}
+          <button className="link" onClick={() => setStep("login")}>
+            Sign in
+          </button>
+        </p>
       </>
     );
   return (
     <>
+      <Doors />
       <h1>{text.title}</h1>
       <GoogleButton door={door} />
       <Form submit="Sign in" run={(v) => signIn(`/auth/${door}/login`, v)}>
         <EmailField />
         <PasswordField />
       </Form>
-      <div className="row">
-        <button className="link" onClick={() => setStep("forgot")}>
-          Forgot password
-        </button>
+      <button className="link" onClick={() => setStep("forgot")}>
+        Forgot password
+      </button>
+      <p>
+        {text.fresh}{" "}
         <button className="link" onClick={() => setStep("join")}>
           {text.join}
         </button>
-      </div>
+      </p>
     </>
   );
 }

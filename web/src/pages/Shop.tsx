@@ -123,9 +123,15 @@ function Footer() {
         </nav>
         <nav aria-label="Work with us">
           <h2>Work with us</h2>
-          <Link to="/restaurant">Add your restaurant</Link>
-          <Link to="/rider">Deliver with us</Link>
-          <Link to="/ops">Staff sign-in</Link>
+          <Link to="/restaurant?join">Add your restaurant</Link>
+          <Link to="/rider?join">Become a rider</Link>
+        </nav>
+        <nav aria-label="Sign in">
+          <h2>Sign in</h2>
+          <Link to="/login">Customer</Link>
+          <Link to="/restaurant">Restaurant</Link>
+          <Link to="/rider">Rider</Link>
+          <Link to="/ops">Staff</Link>
         </nav>
       </div>
     </footer>
@@ -208,18 +214,28 @@ export function Home() {
         )}
       </section>
       <section className="join">
-        <Link to="/restaurant">
+        <div>
           <Icon name="store" size={34} />
           <strong>Own a restaurant?</strong>
           <p>Put your menu in front of people nearby. We bring the riders.</p>
-          <span>Add your restaurant</span>
-        </Link>
-        <Link to="/rider">
+          <p className="row">
+            <Link className="primary" to="/restaurant?join">
+              Add your restaurant
+            </Link>
+            <Link to="/restaurant">Restaurant sign-in</Link>
+          </p>
+        </div>
+        <div>
           <Icon name="bike" size={34} />
           <strong>Have a bike or scooter?</strong>
           <p>Deliver when it suits you. The nearest orders come to you.</p>
-          <span>Deliver with us</span>
-        </Link>
+          <p className="row">
+            <Link className="primary" to="/rider?join">
+              Become a rider
+            </Link>
+            <Link to="/rider">Rider sign-in</Link>
+          </p>
+        </div>
       </section>
     </main>
   );
@@ -232,7 +248,7 @@ function Nobody({ children }: { children?: ReactNode }) {
       <p>Restaurants appear as soon as they join and we've checked their food licence.</p>
       <div className="row">
         {children}
-        <Link className="primary" to="/restaurant">
+        <Link className="primary" to="/restaurant?join">
           Add your restaurant
         </Link>
       </div>
