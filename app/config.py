@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     dispatch_max_task_retries: int = Field(8, ge=0)
     dispatch_retry_base_seconds: int = Field(1, ge=1)
     dispatch_retry_max_seconds: int = Field(60, ge=1)
+    dispatch_batching_enabled: bool = True
+    dispatch_batch_max_detour_m: int = Field(1000, ge=0)
+    dispatch_surge_enabled: bool = True
+    dispatch_surge_min_waiting: int = Field(5, ge=1)
+    dispatch_surge_max_radius_m: int = Field(12000, ge=1)
 
     rider_offline_seconds: int = Field(60, ge=1)
     rider_location_sweep_interval_seconds: int = Field(5, ge=1)

@@ -534,6 +534,9 @@ class DispatchOffer(Base):
     expires_at: Mapped[datetime]
     responded_at: Mapped[datetime | None]
     rejection_reason: Mapped[str | None] = mapped_column(String(100))
+    # The order the rider was already collecting, if this one joins that trip.
+    batched_with_order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"))
+    is_surge: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class Assignment(Base):

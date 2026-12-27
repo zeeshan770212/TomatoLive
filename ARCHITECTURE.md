@@ -32,8 +32,10 @@ runs inside an HTTP request.
 2. The payment webhook is checked (signature, age, amount) and applied once. Only then can the
    restaurant accept.
 3. The restaurant marks the food `READY`. The status and an `ORDER_READY` event commit together.
-4. Within a second the event becomes a job. The worker finds the nearest free rider in Redis,
-   checks them in PostgreSQL, and makes a 30-second offer.
+4. Within a second the event becomes a job. If a rider is already collecting from the same place for
+   a customer in the same direction, they are asked first. Otherwise the worker finds the nearest free
+   rider in Redis. It checks them in PostgreSQL and makes a 30-second offer. When food outnumbers
+   free riders in an area, it searches further away.
 5. The rider accepts, and is assigned. If they do not, the offer expires and goes to the next rider.
 6. Every ping updates the position in Redis and reaches the customer's open stream with a new ETA.
 
@@ -116,5 +118,5 @@ itself is full, and riders could then be split by city.
 
 ## What would come next
 
-Two orders on one route for one rider, assignment that reacts to demand, a second server with managed
-databases, and an ETA that knows about traffic.
+A second server with managed databases, an ETA that knows about traffic and a rider's other stops, and
+masked phone calls.

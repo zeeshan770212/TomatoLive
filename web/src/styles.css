@@ -553,3 +553,4 @@ td small { display: block; color: var(--soft); }
 .contact form { flex-wrap: nowrap; }
 .contact form input { flex: 1; min-width: 0; }
 .contact form button { min-height: 0 !important; }
+.offer p.same-trip { color: var(--ink); font-weight: 650; }

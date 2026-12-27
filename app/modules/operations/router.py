@@ -11,6 +11,7 @@ from app.api.types import Limit, Money, Offset, UtcDatetime, errors, page, to_ma
 from app.infrastructure.database import transaction
 from app.models import DispatchOffer, Order, Payment, Restaurant, Rider
 from app.modules.auth.dependencies import Principal, require, require_staff
+from app.modules.dispatch.surge import surging_restaurants
 from app.modules.locations.store import online_positions
 from app.modules.orders.listing import FINISHED
 from app.modules.orders.schemas import OrderResponse
@@ -38,6 +39,8 @@ class Overview(BaseModel):
     cancelled_24h: int
     offers_expired_24h: int
     average_delivery_minutes_24h: float | None
+    batched_24h: int = Field(description="Orders that joined a rider's trip")
+    surging: list[str] = Field(description="Restaurants with more waiting food than free riders")
     riders_online: int
     riders: list[RiderOnMap]
     active_orders: list[OrderResponse]
@@ -69,6 +72,13 @@ def overview(_: Annotated[Principal, Depends(require("ADMIN"))]) -> Overview:
                 DispatchOffer.status == "EXPIRED", DispatchOffer.offered_at > day
             )
         )
+        batched = session.scalar(
+            select(func.count(DispatchOffer.id)).where(
+                DispatchOffer.status == "ACCEPTED",
+                DispatchOffer.batched_with_order_id.is_not(None),
+                DispatchOffer.offered_at > day,
+            )
+        )
         riders = session.scalars(select(Rider).where(Rider.id.in_(positions))).all()
         orders = session.scalars(
             select(Order)
@@ -84,6 +94,8 @@ def overview(_: Annotated[Principal, Depends(require("ADMIN"))]) -> Overview:
         cancelled_24h=cancelled or 0,
         offers_expired_24h=expired or 0,
         average_delivery_minutes_24h=round(float(minutes) / 60, 1) if minutes else None,
+        batched_24h=batched or 0,
+        surging=surging_restaurants(),
         riders_online=len(riders),
         riders=[
             RiderOnMap(

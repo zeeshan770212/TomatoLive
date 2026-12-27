@@ -351,6 +351,20 @@ A candidate can become full, disabled, or unavailable after Redis discovery. The
 
 Redis may be temporarily stale; a stale candidate must never bypass the PostgreSQL checks. Conversely, PostgreSQL does not store every GPS ping; current proximity and the 60-second freshness rule come from Redis.
 
+### 8.8 Two orders on one route
+
+Before looking for the nearest rider, dispatch looks for one who can add the order to a trip. The rider must:
+
+- hold exactly one order, not yet picked up, from the same restaurant or one within 300 m;
+- be online within 2 km, accepting orders, with a free place;
+- pass both customers with at most `DISPATCH_BATCH_MAX_DETOUR_M` (1 km) of extra travel for the later one.
+
+The smallest detour wins. If nobody qualifies, or the rider ignores the offer, the ordinary nearest-rider search applies. This step only suggests a rider: the offer is made and accepted by the same transactions, which also recheck that the first order has not left. `dispatch_offers.batched_with_order_id` records the first order.
+
+### 8.9 Surge
+
+An area is in a surge when at least `DISPATCH_SURGE_MIN_WAITING` (5) orders near the restaurant are searching for a rider, and they outnumber the free places of online riders within the normal maximum radius. While it lasts, a search reaches `DISPATCH_SURGE_MAX_RADIUS_M` (12 km instead of 8 km) and batching accepts twice the detour. It is measured anew for every search, so it ends by itself. Prices and rider pay do not change. `dispatch_offers.is_surge` records it, and the operations screen names the restaurants.
+
 ## 9. Search and retry policy
 
 ### 9.1 Initial policy

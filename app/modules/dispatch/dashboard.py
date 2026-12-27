@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.api.types import Money, UtcDatetime, to_major
@@ -36,6 +36,9 @@ class OfferDetails(BaseModel):
     total: Money
     pickup: PickupStop
     dropoff: Stop
+    batched_with_order_id: uuid.UUID | None = Field(
+        description="The rider's current order that this one shares a route with"
+    )
 
 
 class RiderDashboard(BaseModel):
@@ -107,6 +110,7 @@ def load(rider_id: uuid.UUID) -> RiderDashboard:
                     lng=restaurant.longitude,
                 ),
                 dropoff=Stop(lat=order.delivery_latitude, lng=order.delivery_longitude),
+                batched_with_order_id=offer.batched_with_order_id,
             )
             for offer, order, restaurant in offers
         ],

@@ -113,6 +113,7 @@ export type Offer = {
   total: number;
   pickup: { name: string; address: string } & Point;
   dropoff: Point;
+  batched_with_order_id: string | null;
 };
 export type Dashboard = {
   rider_id: string;
@@ -130,6 +131,8 @@ export type Overview = {
   delivered_24h: number;
   cancelled_24h: number;
   offers_expired_24h: number;
+  batched_24h: number;
+  surging: string[];
   average_delivery_minutes_24h: number | null;
   riders_online: number;
   riders: ({ id: string; active_orders: number; capacity: number } & Point)[];

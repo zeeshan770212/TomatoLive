@@ -105,6 +105,10 @@ function City({ acts }: { acts: boolean }) {
             </dd>
           </div>
           <div>
+            <dt>Shared trips, 24 h</dt>
+            <dd>{data?.batched_24h ?? 0}</dd>
+          </div>
+          <div>
             <dt>Offers missed, 24 h</dt>
             <dd>{data?.offers_expired_24h ?? 0}</dd>
           </div>
@@ -112,6 +116,11 @@ function City({ acts }: { acts: boolean }) {
         <LiveMap label="Riders and active orders" pins={unique} fitKey={`${picked}-${data?.riders_online}-${data?.active_orders.map((o) => o.id)}`} />
         <section className="board">
           <h1>Active orders</h1>
+          {!!data?.surging.length && (
+            <p className="notice" role="status">
+              Not enough riders near {data.surging.join(", ")}. Searching further away for them.
+            </p>
+          )}
           {data?.active_orders.length === 0 && <p>Nothing in progress. New orders appear here by themselves.</p>}
           <table>
             <tbody>

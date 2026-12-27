@@ -260,6 +260,7 @@ function Ride({ id }: { id: string }) {
               <Countdown until={Date.parse(o.expires_at) - skew} length={Date.parse(o.expires_at) - Date.parse(o.offered_at)} />
               <div>
                 <h2>{o.pickup.name}</h2>
+                {o.batched_with_order_id && <p className="same-trip">Same trip as #{shortId(o.batched_with_order_id)}: collect both, then deliver on one route</p>}
                 <p>
                   {o.distance_to_pickup_m !== null && `${km(o.distance_to_pickup_m)} to pickup, `}
                   then {km(metres(o.pickup, o.dropoff))} to deliver

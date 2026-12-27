@@ -495,6 +495,8 @@ Stores every rider offer attempt, including accepted, rejected, expired, and can
 | `expires_at` | TIMESTAMPTZ | No | Database-calculated deadline, normally 30 seconds after offer creation |
 | `responded_at` | TIMESTAMPTZ | Yes | Acceptance/rejection/expiry processing time |
 | `rejection_reason` | VARCHAR(100) | Yes | Optional safe reason, e.g. `RIDER_DECLINED` or `CAPACITY_REACHED` |
+| `batched_with_order_id` | UUID | Yes | The order this one joins on one trip |
+| `is_surge` | BOOLEAN | No | Offered during a surge |
 
 **Keys and constraints**
 

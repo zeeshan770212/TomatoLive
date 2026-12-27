@@ -18,7 +18,9 @@ from app.config import get_settings
 from app.infrastructure.database import run_in_transaction, transaction
 from app.infrastructure.locks import RowLocks
 from app.models import DispatchOffer, DispatchSession, Order, Restaurant, Rider
+from app.modules.dispatch.batching import partners, still_collecting
 from app.modules.dispatch.sessions import database_now
+from app.modules.dispatch.surge import is_surging
 from app.modules.locations.store import NearbyRider, nearby_online
 
 logger = logging.getLogger(__name__)
@@ -44,10 +46,15 @@ def dispatch(order_id: uuid.UUID) -> Outcome:
     search = _load_search(order_id)
     if search is None:
         return Outcome.NOT_NEEDED
-    for candidates in _candidates(search.lat, search.lng):
+    surge = is_surging(search.lat, search.lng)
+    for partner in partners(order_id, search.already_tried, surge):
+        outcome = make_offer(order_id, search.round, partner.rider, partner.order_id, surge)
+        if outcome is not Outcome.RIDER_BUSY:
+            return outcome
+    for candidates in _candidates(search.lat, search.lng, surge):
         untried = [c for c in candidates if c.rider_id not in search.already_tried]
         for candidate in _with_room(untried):
-            outcome = make_offer(order_id, search.round, candidate)
+            outcome = make_offer(order_id, search.round, candidate, surge=surge)
             if outcome is not Outcome.RIDER_BUSY:
                 return outcome
     return _end_round(order_id, search.round)
@@ -76,10 +83,13 @@ def _load_search(order_id: uuid.UUID) -> _Search | None:
         return _Search(search_round, lat, lng, frozenset(tried))
 
 
-def _candidates(lat: float, lng: float) -> Iterator[list[NearbyRider]]:
+def _candidates(lat: float, lng: float, surge: bool) -> Iterator[list[NearbyRider]]:
     """Online riders in batches, nearest first, widening the radius up to the maximum."""
     settings = get_settings()
     radius, limit = settings.dispatch_initial_radius_m, settings.dispatch_candidate_batch_size
+    furthest = settings.dispatch_max_radius_m
+    if surge:
+        furthest = max(furthest, settings.dispatch_surge_max_radius_m)
     seen: set[uuid.UUID] = set()
     while True:
         found = nearby_online(lat, lng, radius, limit)
@@ -89,9 +99,9 @@ def _candidates(lat: float, lng: float) -> Iterator[list[NearbyRider]]:
         seen.update(c.rider_id for c in batch)
         if len(found) == limit:
             limit *= 2  # there may be more riders inside this radius
-        elif radius < settings.dispatch_max_radius_m:
+        elif radius < furthest:
             wider = int(radius * settings.dispatch_radius_expansion_factor)
-            radius = min(max(wider, radius + 1), settings.dispatch_max_radius_m)
+            radius = min(max(wider, radius + 1), furthest)
         else:
             return
 
@@ -127,7 +137,13 @@ def _open_offers(rider_id: object) -> object:
     )
 
 
-def make_offer(order_id: uuid.UUID, search_round: int, candidate: NearbyRider) -> Outcome:
+def make_offer(
+    order_id: uuid.UUID,
+    search_round: int,
+    candidate: NearbyRider,
+    batched_with: uuid.UUID | None = None,
+    surge: bool = False,
+) -> Outcome:
     def work(session: Session) -> Outcome:
         locks = RowLocks(session)
         order = locks.order(order_id)
@@ -151,6 +167,8 @@ def make_offer(order_id: uuid.UUID, search_round: int, candidate: NearbyRider) -
         open_offers = session.scalar(select(_open_offers(rider.id))) or 0  # type: ignore[call-overload]
         if rider.active_order_count + open_offers >= rider.capacity:
             return Outcome.RIDER_BUSY
+        if batched_with and not still_collecting(session, rider.id, batched_with):
+            return Outcome.RIDER_BUSY  # they left with the first order meanwhile
 
         now = database_now(session)
         dispatch.attempt_count += 1
@@ -164,6 +182,8 @@ def make_offer(order_id: uuid.UUID, search_round: int, candidate: NearbyRider) -
             search_round=search_round,
             sequence_no=dispatch.attempt_count,
             distance_m=candidate.distance_m,
+            batched_with_order_id=batched_with,
+            is_surge=surge,
             offered_at=now,
             expires_at=now + timedelta(seconds=get_settings().dispatch_offer_timeout_seconds),
         )
@@ -177,6 +197,8 @@ def make_offer(order_id: uuid.UUID, search_round: int, candidate: NearbyRider) -
                 "rider_id": rider.id,
                 "sequence_no": offer.sequence_no,
                 "distance_m": offer.distance_m,
+                "batched_with": batched_with,
+                "surge": surge,
             },
         )
         return Outcome.OFFERED

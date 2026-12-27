@@ -116,7 +116,16 @@ def accept_offer(rider_id: uuid.UUID, offer_id: uuid.UUID, user_id: uuid.UUID) -
                 event_type="RIDER_ASSIGNED",
                 actor_user_id=user_id,
                 actor_type="RIDER",
-                details={"offer_id": str(offer_id), "distance_m": offer.distance_m},
+                details={
+                    "offer_id": str(offer_id),
+                    "distance_m": offer.distance_m,
+                    "surge": offer.is_surge,
+                }
+                | (
+                    {"batched_with": str(offer.batched_with_order_id)}
+                    if offer.batched_with_order_id
+                    else {}
+                ),
             )
         )
         enqueue_order_event(session, order_id, "RIDER_ASSIGNED", rider_id=str(rider_id))

@@ -23,8 +23,8 @@ in [.env.example](.env.example).
 | G1 | Tests of dispatch races | Done |
 | G2 | Simulator with 200 orders and 100 riders | Done |
 | Bonus | Rate limiting | Done |
-| Bonus | Two orders on one route for one rider | Not built: a rider can carry two orders, but routes are not matched |
-| Bonus | Surge-aware assignment | Not built |
+| Bonus | Two orders on one route for one rider | Done; the second customer's ETA leaves out the first stop |
+| Bonus | Surge-aware assignment | Done; prices and pay do not change |
 
 Beyond the brief: web apps for all four roles, menus with sizes and add-ons, fees, GST, coupons,
 Razorpay in test mode with refunds, Google sign-in, codes that prove each handover, messages and

@@ -70,7 +70,7 @@ The deployment and test strategy must prove the system can:
 - Full blue/green deployment automation.
 - Real card processing or custody of payment credentials.
 - Push-notification provider integration unless time permits.
-- Route optimization, multi-order batching, and surge pricing (rate limiting is the bonus feature chosen for v1).
+- Route optimization beyond two orders, and surge pricing.
 - Long-term GPS trajectory storage.
 - Guaranteed replay of every transient GPS event.
 
@@ -303,6 +303,11 @@ The following are the initial configuration contract. Values are defaults for lo
 | `DISPATCH_MAX_TASK_RETRIES` | `8` | No | Bounded infrastructure retry count |
 | `DISPATCH_RETRY_BASE_SECONDS` | `1` | No | Backoff base for infrastructure retries |
 | `DISPATCH_RETRY_MAX_SECONDS` | `60` | No | Backoff cap for infrastructure retries |
+| `DISPATCH_BATCHING_ENABLED` | `true` | No | Offer a second order to a rider already collecting from the same place |
+| `DISPATCH_BATCH_MAX_DETOUR_M` | `1000` | No | Extra distance the later customer's food may travel; twice this in a surge |
+| `DISPATCH_SURGE_ENABLED` | `true` | No | Look further when an area has too few riders |
+| `DISPATCH_SURGE_MIN_WAITING` | `5` | No | Orders that must be waiting nearby before a surge can start |
+| `DISPATCH_SURGE_MAX_RADIUS_M` | `12000` | No | Maximum search radius during a surge |
 | `RIDER_OFFLINE_SECONDS` | `60` | No | Required rider freshness threshold |
 | `RIDER_LOCATION_SWEEP_INTERVAL_SECONDS` | `5` | No | Offline sweeper cadence |
 | `RIDER_LOCATION_METADATA_TTL_SECONDS` | `300` | No | Retention for latest-location metadata; not online duration |

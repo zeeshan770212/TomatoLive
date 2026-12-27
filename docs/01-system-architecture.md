@@ -825,8 +825,8 @@ The following decisions fill gaps in the problem statement. They should be confi
 | Location freshness | More than 60 seconds since last valid server-received ping means offline | Required by M3 |
 | Queue semantics | At-least-once delivery with idempotent consumers | Realistic failure and retry model |
 | Redis loss | Riders must send fresh pings before becoming dispatch candidates again | Prevents using stale locations after restart |
-| Batch assignment | Excluded from v1 | Bonus feature after single-order dispatch is correct |
-| Surge pricing | Excluded from v1 | Bonus feature after baseline dispatch is correct |
+| Batch assignment | Two orders from one place, on one route | Added as a preference before the nearest-rider search (Document 04, Section 8.8) |
+| Surge | Wider search and looser batching; no surge pricing | Document 04, Section 8.9 |
 | Rate limiting | Included in v1 | The chosen bonus feature; Redis counters, limits set well above evaluator traffic |
 
 ## 20. Out of scope for the initial version
@@ -837,7 +837,7 @@ Unless required by later evaluation clarification, the following are not part of
 - real payment processing or card-data handling;
 - real push-notification provider integration;
 - road-network routing or turn-by-turn navigation;
-- multi-order batching and route optimization;
+- route optimization beyond two orders;
 - surge pricing or incentive calculation;
 - advanced fraud detection;
 - high-availability multi-region deployment.
