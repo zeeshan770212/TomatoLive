@@ -156,6 +156,8 @@ if (location.hash === "#signed-in") {
   localStorage.setItem(mark(door === "restaurant" ? "RESTAURANT" : door === "rider" ? "RIDER" : "CUSTOMER"), "1");
   history.replaceState(history.state, "", location.pathname + location.search);
 }
+/** Whether any tab of this browser is signed in. */
+export const signedInSomewhere = (role: Role) => localStorage.getItem(mark(role)) !== null;
 const changed = () => window.dispatchEvent(new Event("session"));
 
 export function adopt(reply: Token) {

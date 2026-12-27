@@ -668,7 +668,7 @@ function CheckoutForm() {
         <h2>
           <Link to={`/restaurants/${id}`}>{name}</Link>
         </h2>
-        <Problem>{menu.error}</Problem>
+        <Problem>{menu.error ?? (r ? null : about.error)}</Problem>
         <Lines picked={lines} change={(p, to) => store.put(cart.restaurant, p.item.id, to, p.line.options)} />
         {signedIn && <CouponBox code={coupon} choose={setCoupon} problem={bill.quote?.coupon_problem} />}
         {bill.quote ? (
@@ -679,10 +679,22 @@ function CheckoutForm() {
               <span>Food</span>
               <strong>{rupees(worth(lines))}</strong>
             </p>
-            <small>Delivery and GST are added once we know your address.</small>
+            <small>{ready && !bill.error ? "Adding delivery and GST…" : "Delivery and GST are added once we know your address."}</small>
           </>
         )}
         <Problem>{bill.error}</Problem>
+        {(bill.error || ((menu.error || about.error) && !ready)) && (
+          <button
+            className="secondary"
+            onClick={() => {
+              void about.reload();
+              void menu.reload();
+              bill.again();
+            }}
+          >
+            Try again
+          </button>
+        )}
         {signedIn && (
           <Action run={order} disabled={!ready || !bill.quote || bill.stale}>
             {!address ? "Choose an address to order" : bill.quote ? `Pay ${rupees(bill.quote.total)} and order` : "Pay and order"}

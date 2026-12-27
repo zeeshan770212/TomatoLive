@@ -1,6 +1,6 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Line, sameLine } from "./basket";
-import { type Address, api, type Me, type Point, type SessionState, usePoll, useSession } from "./api";
+import { type Address, api, type Me, type Point, type SessionState, signedInSomewhere, usePoll, useSession } from "./api";
 
 /** Where to deliver: an area picked while browsing, or a saved address (which has an id). */
 export type Place = Point & { id?: string; label: string; address: string };
@@ -65,15 +65,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     window.addEventListener("storage", other);
     return () => window.removeEventListener("storage", other);
   }, []);
-  // A saved address belongs to the account, so it must not outlive the session on a shared computer.
+  // Fits the place to the account's addresses. Another tab may know of a newer address than this
+  // one, so these corrections stay in this tab: if they were stored, two tabs could undo each
+  // other's choice for ever. Only what the customer picks is stored.
+  const reloadAddresses = list.reload;
+  const looked = useRef("");
   useEffect(() => {
-    if (session === "out" && place?.id) setPlace(null);
+    if (session === "out" && place?.id) {
+      placeNow(null);
+      // A saved address must not outlive the session on a shared computer.
+      if (!signedInSomewhere("CUSTOMER")) keep(PLACE, null);
+    }
     if (!addresses) return;
     const current = place?.id ? addresses.find((a) => a.id === place.id) : undefined;
-    if (place?.id && !current) setPlace(null);
-    else if (current && current.address !== place?.address) setPlace(current);
-    else if (!place && addresses[0]) setPlace(addresses[0]);
-  }, [session, addresses, place, setPlace]);
+    if (place?.id && !current) {
+      if (looked.current === place.id) return placeNow(addresses[0] ?? null);
+      looked.current = place.id; // perhaps just added in another tab: look once before dropping it
+      void reloadAddresses();
+    } else if (current && current.address !== place?.address) placeNow(current);
+    else if (!place && addresses[0]) placeNow(addresses[0]);
+  }, [session, addresses, place, reloadAddresses]);
 
   const put = useCallback(
     (restaurant: Cart["restaurant"], item: string, count: number, options: string[] = []) => {
