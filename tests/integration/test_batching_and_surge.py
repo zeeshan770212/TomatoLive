@@ -14,7 +14,7 @@ from app.modules.dispatch import batching, surge
 from app.modules.dispatch.engine import Outcome, dispatch, make_offer
 from app.modules.dispatch.recovery import expire_offers
 from app.modules.dispatch.surge import is_surging, surging_restaurants
-from app.modules.locations.store import NearbyRider
+from app.modules.locations.store import NearbyRider, Position, record_ping
 from app.modules.tracking.eta import Point
 from tests.helpers import NEAR
 from tests.integration.conftest import Shop, World
@@ -218,7 +218,12 @@ def test_a_surge_allows_a_longer_detour(city: Callable[..., World]) -> None:
 def test_the_apps_show_batching(shop: Shop) -> None:
     orders = [shop.order_at("READY") for _ in range(2)]
     shop.assign(orders[0]["id"])
-    dispatch(uuid.UUID(orders[1]["id"]))
+    # Test actors start at random points, and only a rider near the restaurant is batched.
+    with transaction() as session:
+        pickup = session.get_one(Restaurant, uuid.UUID(shop.restaurant["id"]))
+        at = Position(uuid.UUID(shop.rider["id"]), pickup.latitude, pickup.longitude)
+    record_ping(at)
+    assert dispatch(uuid.UUID(orders[1]["id"])) is Outcome.OFFERED
     board = shop.api.get(f"/api/riders/{shop.rider['id']}/dashboard", shop.rider).json()
     listed = shop.api.get(f"/api/riders/{shop.rider['id']}/offers", shop.rider).json()
     overview = shop.api.get("/api/operations/overview", shop.admin).json()
