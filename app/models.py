@@ -40,6 +40,7 @@ COUPON_KINDS = ("PERCENT", "FLAT", "FREE_DELIVERY")
 CODE_PURPOSES = ("SIGN_IN", "REGISTER", "RESET_PASSWORD")
 ORDER_STATUSES = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
 PAYMENT_STATUSES = ("PENDING", "SUCCEEDED", "FAILED", "REFUNDED")
+REFUND_STATUSES = ("PENDING", "PROCESSED", "FAILED")
 WEBHOOK_STATUSES = ("PROCESSED", "IGNORED", "FAILED")
 SESSION_STATUSES = ("SEARCHING", "OFFER_PENDING", "ASSIGNED", "EXHAUSTED", "CANCELLED")
 OFFER_STATUSES = ("PENDING", "ACCEPTED", "REJECTED", "EXPIRED", "CANCELLED")
@@ -400,6 +401,18 @@ class Payment(Base):
             postgresql_where=text("status IN ('SUCCEEDED', 'REFUNDED')"),
         ),
         Index("ix_payments_order_created", "order_id", text("created_at DESC")),
+        _one_of("refund_status", REFUND_STATUSES),
+        Index("uq_payments_provider_order", "provider", "provider_order_id", unique=True),
+        Index(
+            "ix_payments_refunds",
+            "refund_requested_at",
+            postgresql_where=text("refund_status IS NOT NULL"),
+        ),
+        Index(
+            "ix_payments_unconfirmed",
+            "created_at",
+            postgresql_where=text("status = 'PENDING' AND provider_order_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[Id]
@@ -413,6 +426,14 @@ class Payment(Base):
     updated_at: Mapped[Now] = mapped_column(onupdate=func.now())
     succeeded_at: Mapped[datetime | None]
     refunded_at: Mapped[datetime | None]
+    provider_order_id: Mapped[str | None] = mapped_column(String(160))
+    # When the provider was last asked about this payment, or about its refund.
+    checked_at: Mapped[datetime | None]
+    refund_status: Mapped[str | None] = mapped_column(String(20))
+    refund_id: Mapped[str | None] = mapped_column(String(160))
+    refund_requested_at: Mapped[datetime | None]
+    refund_retries: Mapped[int] = mapped_column(server_default=text("0"))
+    refund_error: Mapped[str | None] = mapped_column(String(300))
 
 
 class WebhookEvent(Base):

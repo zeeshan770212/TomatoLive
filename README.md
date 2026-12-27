@@ -64,6 +64,29 @@ Off until you add your own keys. In [Google Cloud](https://console.cloud.google.
    server, also set `PUBLIC_URL` to its `https://` address. Restart the app.
 4. Under **Audience**, press **Publish app**. Until then only the test users you list can sign in.
 
+### Payments
+
+Until you add keys, every payment is approved at once and no money moves. To use Razorpay's payment
+window, still without real money:
+
+1. Create an account on [Razorpay's dashboard](https://dashboard.razorpay.com) and switch it to
+   **Test Mode**. Under **Account & Settings**, **API Keys**, generate a key.
+2. Put both parts in `.env` as `RAZORPAY_KEY_ID` (it starts with `rzp_test_`) and
+   `RAZORPAY_KEY_SECRET`, then restart the app. Live keys are refused.
+3. Pay with the UPI ID `success@razorpay`, or `failure@razorpay` to see a failure. Razorpay also
+   lists [test cards](https://razorpay.com/docs/payments/payments/test-card-details/).
+4. Once the app has a public address, add a webhook on the dashboard, in test mode, for
+   `https://your-address/api/payments/razorpay/webhook` with the events `payment.captured`,
+   `order.paid`, `refund.processed`, and `refund.failed`. Put its secret in `.env` as
+   `RAZORPAY_WEBHOOK_SECRET`. Without it, the worker asks Razorpay about open payments instead.
+
+Cancelling a paid order refunds it automatically. Refused refunds appear under **Refunds** at `/ops`.
+Razorpay receives the customer's name, email, and phone number to fill in its form. Card details never
+reach this app.
+
+The evaluators' webhook, `POST /api/payments/webhook`, keeps working for accounts made through
+`/api/eval/actors`. With Razorpay on, it cannot pay for anyone else's order.
+
 ## The web apps
 
 | Page | For |
@@ -71,7 +94,7 @@ Off until you add your own keys. In [Google Cloud](https://console.cloud.google.
 | `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, choose sizes and add-ons, use a coupon, see the full bill, order, follow the rider on a map, order again, ask AI support |
 | `/restaurant` | Accept orders with a preparation time or decline them, mark them ready, and see when the rider arrives; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
 | `/rider` | Go online, accept offers, get directions, pick up and deliver |
-| `/ops` | Every rider and order on one map, which orders are late and why, cancelling a stuck order, approvals, customers, coupons, team, audit log |
+| `/ops` | Every rider and order on one map, which orders are late and why, cancelling a stuck order, approvals, customers, coupons, refunds, team, audit log |
 
 Anyone can browse; an account is needed only at checkout. Customers see only restaurants that signed
 up, were approved by staff, and have a dish on sale, so **a new installation starts with an empty
@@ -79,8 +102,8 @@ list**. To fill it: add a restaurant at `/restaurant`, read its code in the inbo
 <http://localhost:8025>, send the licence details, approve it at `/ops`, and add dishes. The rider app
 sends the device's real position, so allow location when it asks.
 
-Payment is in test mode, and checkout says so: the Pay button makes the server sign a `payment.succeeded` event and process it
-exactly like a webhook. Maps come from OpenStreetMap, so they need an internet connection.
+Payment is in test mode, and checkout says so. Until you [set up Razorpay](#payments), the Pay button
+is approved at once. Maps come from OpenStreetMap, so they need an internet connection.
 
 To work on the pages with live reload, start the stack, then run `npm install` and `npm run dev` in
 `web/`.

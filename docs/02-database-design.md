@@ -398,6 +398,13 @@ Stores payment attempts. The order also contains a convenient current `payment_s
 | `updated_at` | TIMESTAMPTZ | No | Last update |
 | `succeeded_at` | TIMESTAMPTZ | Yes | Success time |
 | `refunded_at` | TIMESTAMPTZ | Yes | Refund time |
+| `provider_order_id` | VARCHAR(160) | Yes | Razorpay's order, which can be paid once; unique per provider |
+| `checked_at` | TIMESTAMPTZ | Yes | When the provider was last asked about the payment or its refund |
+| `refund_status` | VARCHAR(20) | Yes | `PENDING`, `PROCESSED`, or `FAILED`; empty if no refund is due |
+| `refund_id` | VARCHAR(160) | Yes | Provider refund reference |
+| `refund_requested_at` | TIMESTAMPTZ | Yes | When it became due, or when staff last retried it |
+| `refund_retries` | INTEGER | No | Part of the idempotency key; raised only by a staff retry |
+| `refund_error` | VARCHAR(300) | Yes | Why the provider refused |
 
 **Keys and constraints**
 

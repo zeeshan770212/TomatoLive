@@ -17,6 +17,7 @@ from app.modules.orders.access import check_access, order_not_found
 from app.modules.orders.schemas import OrderResponse
 from app.modules.orders.state_machine import check_transition
 from app.modules.orders.view import order_response
+from app.modules.payments.refunds import request_refund
 
 
 def change_status(
@@ -127,6 +128,7 @@ def cancel(
 
     The caller holds the order's lock and has checked that it may still be cancelled.
     """
+    payment = locks.settled_payment(order.id)
     dispatch = locks.dispatch_session(order.id)
     offer = locks.pending_offer(order.id)
     assignment = locks.active_assignment(order.id)
@@ -148,8 +150,8 @@ def cancel(
     order.cancelled_by = actor_type
     order.cancelled_by_user_id = actor_user_id
     order.cancellation_reason = reason
-    if order.payment_status == "SUCCEEDED":
-        enqueue_order_event(session, order.id, "REFUND_REQUIRED")
+    if payment and payment.status == "SUCCEEDED":
+        request_refund(session, payment)
     if reason:
         details = {**details, "reason": reason}
     _record(session, order, "CANCELLED", now, actor_type, actor_user_id, details)

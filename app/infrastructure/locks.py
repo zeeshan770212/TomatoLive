@@ -55,6 +55,14 @@ class RowLocks:
             .limit(1),
         )
 
+    def settled_payment(self, order_id: uuid.UUID) -> Payment | None:
+        return self._one(
+            _Rank.PAYMENT,
+            select(Payment).where(
+                Payment.order_id == order_id, Payment.status.in_(("SUCCEEDED", "REFUNDED"))
+            ),
+        )
+
     def dispatch_session(self, order_id: uuid.UUID) -> DispatchSession | None:
         return self._one(
             _Rank.SESSION, select(DispatchSession).where(DispatchSession.order_id == order_id)

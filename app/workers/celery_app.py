@@ -64,6 +64,16 @@ celery_app.conf.update(
             "schedule": 10.0,
             "options": {"expires": 10},
         },
+        "check-unconfirmed-payments": {
+            "task": "payments.check_unconfirmed",
+            "schedule": 20.0,
+            "options": {"expires": 20},
+        },
+        "refund-waiting-orders": {
+            "task": "payments.refund_due",
+            "schedule": 20.0,
+            "options": {"expires": 20},
+        },
         "clean-up-sign-ins": {
             "task": "auth.cleanup",
             "schedule": 3600.0,

@@ -2,15 +2,16 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.types import errors
 from app.config import get_settings
-from app.errors import PayloadTooLargeError
+from app.errors import PayloadTooLargeError, UnauthorizedError
 from app.modules.auth.dependencies import CurrentCustomer
-from app.modules.payments import checkout
+from app.modules.payments import checkout, gateway, razorpay
 from app.modules.payments.provider import verify_signature
 from app.modules.payments.schemas import (
+    CheckoutResponse,
     PaymentWebhookRequest,
     PaymentWebhookResponse,
     parse_event,
@@ -23,6 +24,12 @@ checkout_router = APIRouter(prefix="/api/payments", tags=["payments"])
 
 class CheckoutRequest(BaseModel):
     order_id: uuid.UUID
+
+
+class ConfirmRequest(BaseModel):
+    order_id: uuid.UUID
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]{1,60}$")
+    razorpay_signature: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 MAX_BODY_BYTES = 64 * 1024
@@ -72,11 +79,46 @@ def webhook(
     return process_event(parse_event(body), body, signed_at)
 
 
-@checkout_router.post(
-    "/checkout", summary="Pay for an order (mock)", responses=errors(401, 403, 404, 409)
+@router.post(
+    "/razorpay/webhook",
+    summary="Receive an event from Razorpay",
+    responses=errors(401, 413),
+    openapi_extra={
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {}}}}
+    },
 )
-def pay(body: CheckoutRequest, customer: CurrentCustomer) -> PaymentWebhookResponse:
-    """Stands in for the mock provider's payment page. No money moves: the server signs a
-    `payment.succeeded` event and handles it exactly like one sent to the webhook.
-    Paying again changes nothing."""
-    return checkout.pay(customer, body.order_id)
+def razorpay_webhook(
+    body: Annotated[bytes, Depends(_raw_body)],
+    x_razorpay_signature: Annotated[
+        str | None, Header(description="Hex HMAC-SHA256(webhook secret, raw body)")
+    ] = None,
+) -> PaymentWebhookResponse:
+    """Handles `payment.captured`, `order.paid`, `refund.processed`, and `refund.failed`.
+    Everything else is acknowledged and ignored."""
+    if not razorpay.webhook_signature_is_valid(body, x_razorpay_signature):
+        raise UnauthorizedError(
+            "The webhook signature is missing or invalid", code="INVALID_WEBHOOK_SIGNATURE"
+        )
+    return gateway.receive(body)
+
+
+@checkout_router.post(
+    "/checkout", summary="Start paying for an order", responses=errors(401, 403, 404, 409, 503)
+)
+def pay(body: CheckoutRequest, customer: CurrentCustomer) -> CheckoutResponse:
+    """With Razorpay, returns what its payment window needs. Without it, a mock provider
+    approves the payment at once and no money moves. Safe to repeat: an order is paid once."""
+    return checkout.start(customer, body.order_id)
+
+
+@checkout_router.post(
+    "/razorpay/confirm",
+    summary="Confirm a Razorpay payment",
+    responses=errors(400, 401, 403, 404),
+)
+def confirm(body: ConfirmRequest, customer: CurrentCustomer) -> CheckoutResponse:
+    """Called when Razorpay's window reports success. The signature is checked and Razorpay is
+    asked for the payment itself. `paid` is false if Razorpay has not finished with it yet."""
+    return checkout.confirm(
+        customer, body.order_id, body.razorpay_payment_id, body.razorpay_signature
+    )

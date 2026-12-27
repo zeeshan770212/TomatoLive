@@ -1,5 +1,4 @@
 import json
-import logging
 import threading
 import uuid
 from collections.abc import Iterator
@@ -185,13 +184,14 @@ def test_status_changes_reach_subscribers(shop: Shop) -> None:
     assert (content["event"], content["data"]["status"]) == ("status", "ACCEPTED")
 
 
-def test_refunds_are_flagged_for_operations(shop: Shop, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_cancelled_paid_order_becomes_a_refund_job(shop: Shop) -> None:
     order_id = shop.order_at("ACCEPTED")["id"]
     shop.api.status(shop.restaurant, order_id, "CANCELLED")
-    logging.getLogger("app.workers.publisher").addHandler(caplog.handler)
     publish_pending()
-    logging.getLogger("app.workers.publisher").removeHandler(caplog.handler)
-    assert "operations.refund_required" in caplog.text
+    with celery_app.connection_for_read() as connection:
+        job = connection.default_channel.basic_get("maintenance")
+    assert job.headers["task"] == "payments.refund"
+    assert order_id in job.headers["kwargsrepr"]
 
 
 def test_metrics_show_the_backlog(shop: Shop, broken: pytest.MonkeyPatch) -> None:

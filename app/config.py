@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     payment_webhook_secret: SecretStr
     payment_webhook_tolerance_seconds: int = Field(300, ge=1)
 
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: SecretStr | None = None
+    razorpay_webhook_secret: SecretStr | None = None
+    razorpay_api_url: str = Field("https://api.razorpay.com/v1", pattern=r"^https?://\S+[^/\s]$")
+
     enable_eval_endpoints: bool = False
     eval_max_riders: int = Field(500, ge=1)
     eval_max_restaurants: int = Field(100, ge=1)
@@ -146,6 +151,10 @@ class Settings(BaseSettings):
             and not self.public_url.startswith("https://")
         ):
             raise ValueError("Google sign-in in production requires an https:// PUBLIC_URL")
+        if bool(self.razorpay_key_id) != bool(self.razorpay_key_secret):
+            raise ValueError("Set both RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, or neither")
+        if self.razorpay_key_id and not self.razorpay_key_id.startswith("rzp_test_"):
+            raise ValueError("RAZORPAY_KEY_ID must be a test key (rzp_test_...)")
         # The brief fixes both values, so a stray override must not reach the evaluators.
         if self.app_env == "evaluation" and (
             self.dispatch_offer_timeout_seconds != 30 or self.rider_offline_seconds != 60

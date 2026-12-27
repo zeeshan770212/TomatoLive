@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, type Order, type Status, usePages, usePoll, useTracking } from "../api";
 import { Photo } from "../art";
 import { LiveMap, type Pin } from "../LiveMap";
+import { type Outcome, pay } from "../pay";
 import { useRoute } from "../route";
 import type { Line } from "../basket";
 import { useStore } from "../store";
@@ -133,19 +134,7 @@ export function OrderPage() {
         {!track.connected && !finished && track.status && <p className="soft">Reconnecting…</p>}
         {status === "ACCEPTED" && order.ready_by && <Promise by={order.ready_by} />}
         {status === "CANCELLED" && <Cancelled order={order} />}
-        {unpaid && (
-          <div className="pay">
-            <Action
-              run={async () => {
-                await api("CUSTOMER", "/payments/checkout", { body: { order_id: id } });
-                await reload();
-              }}
-            >
-              Pay {rupees(order.total)}
-            </Action>
-            <small>Payments are in test mode. No money is taken.</small>
-          </div>
-        )}
+        {unpaid && <Pay order={order} reload={reload} />}
         <Steps order={order} status={status} />
         <section>
           <h2>{order.restaurant.name}</h2>
@@ -188,6 +177,46 @@ export function OrderPage() {
   );
 }
 
+function Pay({ order, reload }: { order: Order; reload: () => Promise<void> }) {
+  const go = useNavigate();
+  const fromCheckout = useLocation().state?.pay === true;
+  const started = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [problem, setProblem] = useState("");
+  const run = useCallback(async () => {
+    setBusy(true);
+    setProblem("");
+    try {
+      setOutcome(await pay(order.id, () => setBusy(false)));
+      await reload();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [order.id, reload]);
+  useEffect(() => {
+    if (!fromCheckout || started.current) return;
+    started.current = true;
+    go(".", { replace: true, state: null }); // so that a refresh doesn't open the window again
+    void run();
+  }, [fromCheckout, go, run]);
+
+  if (outcome === "CHECKING")
+    return <p className="notice">We're confirming your payment. This can take a minute, and you don't need to pay again.</p>;
+  return (
+    <div className="pay">
+      {outcome === "CLOSED" && <p>You haven't paid yet. We'll hold your order for a few minutes.</p>}
+      <button type="button" className="primary" disabled={busy} aria-busy={busy} onClick={run}>
+        Pay {rupees(order.total)}
+      </button>
+      <Problem>{problem}</Problem>
+      <small>Payments are in test mode. No money is taken.</small>
+    </div>
+  );
+}
+
 /** The restaurant's own estimate for the food, not for its arrival. */
 function Promise({ by }: { by: string }) {
   return useNow() < Date.parse(by) ? (
@@ -207,7 +236,10 @@ function Cancelled({ order }: { order: Order }) {
   return (
     <>
       <p>{[who, order.cancellation_reason].filter(Boolean).join(" ")}</p>
-      {order.payment_status === "SUCCEEDED" && <p>You paid {rupees(order.total)}, which is due back to you in full.</p>}
+      {order.payment_status === "SUCCEEDED" && <p>We're sending your {rupees(order.total)} back to you.</p>}
+      {order.payment_status === "REFUNDED" && (
+        <p>We've sent your {rupees(order.total)} back. Your bank can take 5 to 7 working days to show it.</p>
+      )}
     </>
   );
 }

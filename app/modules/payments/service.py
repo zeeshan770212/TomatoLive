@@ -12,11 +12,22 @@ from app.errors import ConflictError, InvalidInputError, NotFoundError
 from app.infrastructure.database import run_in_transaction
 from app.infrastructure.locks import RowLocks
 from app.infrastructure.outbox import enqueue_order_event
-from app.models import OrderEvent, WebhookEvent
+from app.models import Order, OrderEvent, Payment, WebhookEvent
+from app.modules.auth.dependencies import Principal
+from app.modules.payments import razorpay
 from app.modules.payments.provider import PROVIDER, to_minor
+from app.modules.payments.refunds import request_refund
 from app.modules.payments.schemas import PaymentWebhookRequest, PaymentWebhookResponse
 
 logger = logging.getLogger(__name__)
+
+
+def provider_for(customer: Principal, amount_minor: int) -> str:
+    """Who collects the money. Evaluation accounts always use the mock provider, which their
+    harness speaks for, and so do bills too small for Razorpay to charge."""
+    if razorpay.enabled() and customer.session_id and amount_minor >= razorpay.MINIMUM_MINOR:
+        return razorpay.PROVIDER
+    return PROVIDER
 
 
 def process_event(
@@ -59,31 +70,37 @@ def process_event(
                 "The amount does not match the order total", code="PAYMENT_AMOUNT_MISMATCH"
             )
         payment = locks.pending_payment(order.id)
-        if payment is None or order.payment_status != "PENDING":
+        if payment is None or payment.provider != PROVIDER:
+            # A payment that belongs to Razorpay can only be confirmed by Razorpay.
             record.processing_status = "IGNORED"
-            record.error_code = "PAYMENT_ALREADY_SETTLED"
+            record.error_code = "PAYMENT_ALREADY_SETTLED" if payment is None else "OTHER_PROVIDER"
             return PaymentWebhookResponse(processed=False, duplicate=False)
 
-        now = session.scalars(select(func.clock_timestamp())).one()
-        payment.status = order.payment_status = "SUCCEEDED"
-        payment.succeeded_at = payment.updated_at = order.updated_at = now
-        payment.provider_payment_id = event.id
-        order.version += 1
-        session.add(
-            OrderEvent(
-                order_id=order.id,
-                event_type="PAYMENT_SUCCEEDED",
-                actor_type="PAYMENT_PROVIDER",
-                details={"webhook_event_id": event.id, "amount_minor": amount},
-            )
-        )
-        enqueue_order_event(session, order.id, "PAYMENT_SUCCEEDED")
-        if order.status == "CANCELLED":
-            # The money was taken, so record it, but never reopen the order.
-            enqueue_order_event(session, order.id, "REFUND_REQUIRED")
+        mark_paid(session, order, payment, event.id)
         return PaymentWebhookResponse(processed=True, duplicate=False)
 
     return run_in_transaction(work)
+
+
+def mark_paid(session: Session, order: Order, payment: Payment, reference: str) -> None:
+    """The caller holds both locks and has checked that the payment was still pending."""
+    now = session.scalars(select(func.clock_timestamp())).one()
+    payment.status = order.payment_status = "SUCCEEDED"
+    payment.succeeded_at = payment.updated_at = order.updated_at = now
+    payment.provider_payment_id = reference
+    order.version += 1
+    session.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="PAYMENT_SUCCEEDED",
+            actor_type="PAYMENT_PROVIDER",
+            details={"reference": reference, "amount_minor": payment.amount_minor},
+        )
+    )
+    enqueue_order_event(session, order.id, "PAYMENT_SUCCEEDED")
+    if order.status == "CANCELLED":
+        # The money was taken, so record it, but never reopen the order.
+        request_refund(session, payment)
 
 
 def _already_seen(record: WebhookEvent, payload_hash: str) -> PaymentWebhookResponse:

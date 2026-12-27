@@ -34,7 +34,7 @@ from app.modules.orders.schemas import (
     QuoteResponse,
 )
 from app.modules.orders.view import order_response
-from app.modules.payments.provider import PROVIDER
+from app.modules.payments.service import provider_for
 from app.modules.pricing.bill import Bill, delivery_fee, make_bill
 from app.modules.pricing.coupons import offer_of, redeem
 from app.modules.tracking.eta import Point, distance_km
@@ -209,7 +209,10 @@ def _insert_order(session: Session, customer: Principal, request: CreateOrderReq
     )
     session.add(
         Payment(
-            order_id=order.id, provider=PROVIDER, amount_minor=bill.total, currency=order.currency
+            order_id=order.id,
+            provider=provider_for(customer, bill.total),
+            amount_minor=bill.total,
+            currency=order.currency,
         )
     )
     session.add(

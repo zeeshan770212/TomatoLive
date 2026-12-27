@@ -67,7 +67,7 @@ The initial payment states are:
 
 An order may have multiple payment attempts, for example when one attempt fails and the customer retries. In the initial model, at most one payment attempt per order may reach a successful or refunded outcome.
 
-`REFUNDED` is included for lifecycle completeness. The assignment requires a successful-payment webhook, not a production refund-provider integration. Refund execution is therefore an operational/integration boundary for v1; it must not be represented as completed until a real refund confirmation exists.
+`REFUNDED` means the provider confirmed the refund (Section 9.11). Until then a cancelled, paid order stays `SUCCEEDED`.
 
 ### 3.3 Dispatch and assignment
 
@@ -250,7 +250,7 @@ A successful order-creation response means that the order has been durably creat
 
 The required brief specifies the payment webhook but does not require a payment-intent creation endpoint or a real payment-provider checkout integration. For v1, order creation creates a `PENDING` payment attempt. The mock provider/test harness can then deliver the signed `payment.succeeded` webhook.
 
-A real checkout flow can later add a payment-initiation adapter without changing the order state machine. The payment adapter must not directly set order status to `ACCEPTED`.
+With Razorpay keys set, `POST /api/payments/checkout` starts a real checkout in test mode (Section 9.10) without changing the order state machine. It must not directly set order status to `ACCEPTED`.
 
 ### 5.7 What an order costs
 
@@ -449,7 +449,7 @@ For restaurant/admin cancellation while `ACCEPTED`:
 2. Verify actor authority and current order state.
 3. Set status to `CANCELLED`, set cancellation metadata, and increment version.
 4. Append cancellation event and outbox event.
-5. If payment status is `SUCCEEDED`, emit a `REFUND_REQUIRED` operational event. Do not mark payment `REFUNDED` without confirmed refund execution.
+5. If payment status is `SUCCEEDED`, set the payment's `refund_status` to `PENDING` and emit `REFUND_REQUIRED` (Section 9.11). Do not mark payment `REFUNDED` without confirmed refund execution.
 6. Commit.
 
 There should not normally be an active rider assignment while order status is `ACCEPTED`, because dispatch only begins after `READY`. The service should nevertheless verify there is no inconsistent active assignment and report/reconcile if one exists.
@@ -652,7 +652,7 @@ The payment fact must not be discarded: if the provider confirms that money was 
 - keep the order `CANCELLED`;
 - do not emit `ORDER_ACCEPTED`;
 - do not create a dispatch session or dispatch job;
-- emit `REFUND_REQUIRED` for operational handling;
+- set `refund_status` to `PENDING` and emit `REFUND_REQUIRED`, so the worker refunds it (Section 9.11);
 - leave payment status as `SUCCEEDED` until a confirmed refund result changes it to `REFUNDED`.
 
 The payment webhook and cancellation transaction both lock the order row first. This serialization ensures that whichever commits first, the final outcome is consistent:
@@ -665,6 +665,37 @@ The payment webhook and cancellation transaction both lock the order row first. 
 If the mock provider later supports `payment.failed`, the event must go through the same signature, timestamp, deduplication, and transaction pipeline. It may transition only a `PENDING` payment attempt to `FAILED`. It must not set order status to `CANCELLED` or `ACCEPTED`.
 
 A failed attempt leaves the order `PLACED` and unpaid. A later payment attempt can be created if the product/API policy permits it. The required assignment test hook does not require this event type, so it is an extension rather than a blocker.
+
+### 9.10 Razorpay
+
+Used when `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` are set. Only test keys are accepted, so no real money moves.
+
+**Who collects.** Each payment records its provider when the order is created, and only that provider can settle it. Evaluation accounts, and bills under ₹1, always use the mock provider. The mock webhook's secret is public, so it must never settle a Razorpay payment.
+
+**Starting.** The server creates one Razorpay order for the exact total and keeps its ID in `provider_order_id`. Tabs that start at the same time get the same one, and Razorpay lets it be paid only once. If a Razorpay order exists already, the server first asks whether it was paid, so nobody pays twice.
+
+**Learning of a payment.** Any of these may be missing, late, or repeated; all end in the same step, which locks the order, compares amount and currency, and applies a payment once:
+
+| Source | Trust |
+|---|---|
+| The browser, through `/api/payments/razorpay/confirm` | HMAC-SHA256 of `order_id\|payment_id` with the key secret, using the order ID kept on the server; then Razorpay is asked for the payment itself |
+| Razorpay, through `/api/payments/razorpay/webhook` | HMAC-SHA256 of the raw body with the webhook secret. The hash of the signed body identifies the event, because the event ID header is not signed |
+| The worker, every 20 seconds | Asks Razorpay about payments that are still open, first after a minute and then less and less often, for four days |
+
+An `authorized` payment is captured, unless the order was cancelled; Razorpay returns uncaptured money itself.
+
+### 9.11 Refunds
+
+Cancelling a paid order, or a payment arriving for a cancelled one, sets `refund_status = PENDING` in the same transaction. The worker then refunds the full amount:
+
+- Every try sends the same idempotency key, `<payment id>-<retries>`, until Razorpay gives a final answer. A crash or a lost reply can therefore not refund twice.
+- No answer: it is tried again after a minute, then less often, at most six hours apart.
+- `processed`: payment and order become `REFUNDED`, with a `PAYMENT_REFUNDED` order event.
+- `pending`: the refund's ID is kept, and its webhook or the worker finishes it.
+- Refused: `refund_status = FAILED`, with Razorpay's reason. The staff's **Refunds** page lists these first, and Operations can try again, which uses a new key. If staff already refunded it on Razorpay's dashboard, it is recorded as refunded.
+- A mock payment is marked refunded at once, because no money was taken.
+
+Only full refunds of cancelled orders exist. Partial refunds, and refunds of delivered orders, are not built.
 
 ## 10. Transactional event publication
 
@@ -686,7 +717,7 @@ This prevents the dual-write failure where a database update commits but queue p
 | `ORDER_PICKED_UP` | Assigned rider picks up | Tracking, customer notification |
 | `ORDER_DELIVERED` | Assigned rider completes delivery | Tracking, notification, analytics |
 | `ORDER_CANCELLED` | Authorized cancellation commits | Dispatch cleanup, notification, analytics |
-| `REFUND_REQUIRED` | A paid order is cancelled or a late success arrives | Operations/refund workflow |
+| `REFUND_REQUIRED` | A paid order is cancelled or a late success arrives | Refund worker |
 
 Event payloads must be versioned and contain identifiers and minimal data, not passwords, JWTs, webhook secrets, or unnecessary personal information.
 
@@ -974,9 +1005,9 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 | Payment webhook event dedupe | Provider event ID + exact raw-body hash |
 | Signature timestamp tolerance | 300 seconds by default, configurable |
 | Webhook amount convention | INR major units converted exactly to paise; confirm/adjust to provider test convention if necessary |
-| Late payment success after cancellation | Record captured payment; keep order cancelled; emit refund-required work |
-| Refund scope | No production refund execution in mandatory v1; do not mark refunded without confirmation |
-| Payment initiation | Initial payment attempt created with order; actual checkout/initiation flow is outside the required webhook contract |
+| Late payment success after cancellation | Record captured payment; keep order cancelled; refund it |
+| Refund scope | Full refunds of cancelled orders, by the worker; not marked refunded without confirmation |
+| Payment initiation | Initial payment attempt created with order; Razorpay in test mode if its keys are set, otherwise a mock provider |
 
 ### 18.2 Items requiring confirmation before final API freeze
 
@@ -984,7 +1015,7 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 2. Confirm whether webhook timestamps should use a 300-second tolerance or a different evaluator tolerance. Keep it configurable.
 3. Confirm whether the evaluator sends only `payment.succeeded` or may also send failure/refund events.
 4. Resolved: a restaurant may decline a `PLACED` order, paid or not (Section 8.1).
-5. Confirm whether a cancellation of a paid order needs an automated mock refund endpoint or only a recorded `REFUND_REQUIRED` event for this assignment.
+5. Resolved: refunds are carried out (Section 9.11).
 6. Finalize whether same-state status requests return `200` with current representation or `409`; the recommended behaviour is idempotent `200` with no duplicate side effects.
 
 Until confirmed, the v1 decisions in Section 18.1 apply. The core data and state ownership model does not depend on them.

@@ -607,9 +607,8 @@ function CheckoutForm() {
       void menu.reload();
       throw e;
     });
-    // If the payment fails, the order's own page offers it again.
-    await api("CUSTOMER", "/payments/checkout", { body: { order_id: created.id } }).catch(() => undefined);
-    go(`/orders/${created.id}`, { replace: true });
+    // Paid for on its own page, so that closing the payment window or the tab loses nothing.
+    go(`/orders/${created.id}`, { replace: true, state: { pay: true } });
     store.setCart(null);
   };
 

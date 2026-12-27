@@ -738,6 +738,7 @@ PUBLIC = {
     ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/payments/webhook"),
+    ("POST", "/api/payments/razorpay/webhook"),
     ("POST", "/api/eval/actors"),
     ("GET", "/api/restaurants"),
     ("GET", "/api/restaurants/{restaurant_id}"),
@@ -793,6 +794,9 @@ ALLOWED: dict[tuple[str, str], set[str]] = {
     ("GET", "/api/orders/{order_id}/route"): STAFF,
     ("GET", "/api/restaurants/{restaurant_id}/arrivals"): set(),
     ("POST", "/api/payments/checkout"): set(),
+    ("POST", "/api/payments/razorpay/confirm"): set(),
+    ("GET", "/api/operations/refunds"): STAFF,
+    ("POST", "/api/operations/refunds/{payment_id}/retry"): STAFF - {"SUPPORT"},
     ("POST", "/api/riders/{rider_id}/location"): set(),
     ("GET", "/api/riders/{rider_id}/offers"): set(),
     ("GET", "/api/riders/{rider_id}/dashboard"): set(),
@@ -835,6 +839,11 @@ def test_every_route_refuses_the_wrong_caller(
     bodies: dict[tuple[str, str], Any] = {
         ("POST", "/api/orders/{order_id}/status"): {"status": "ACCEPTED"},
         ("POST", "/api/payments/checkout"): {"order_id": order_id},
+        ("POST", "/api/payments/razorpay/confirm"): {
+            "order_id": order_id,
+            "razorpay_payment_id": "pay_1",
+            "razorpay_signature": "0" * 64,
+        },
         ("POST", "/api/riders/{rider_id}/location"): NEAR,
         ("PATCH", "/api/riders/{rider_id}"): {"accepting_orders": False},
         ("POST", "/api/support/ask"): {"order_id": order_id, "question": "Where is it?"},
@@ -962,6 +971,7 @@ def test_production_has_no_mock_payments_and_no_sessionless_tokens(
     with TestClient(create_app()) as client:
         paths = client.get("/openapi.json").json()["paths"]
     assert "/api/payments/checkout" not in paths
+    assert "/api/payments/razorpay/confirm" not in paths
     assert "/api/payments/webhook" in paths
 
 

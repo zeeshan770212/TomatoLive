@@ -15,6 +15,8 @@ from app.modules.dispatch.engine import dispatch
 from app.modules.dispatch.recovery import expire_offers, find_violations, resume_searches
 from app.modules.locations.store import remove_offline
 from app.modules.orders.timeouts import cancel_overdue
+from app.modules.payments.gateway import check_unconfirmed
+from app.modules.payments.refunds import refund, refund_due
 from app.workers.celery_app import celery_app
 from app.workers.publisher import publish_pending
 
@@ -53,6 +55,21 @@ def sweep_locations() -> None:
 @celery_app.task(name="orders.cancel_overdue")
 def cancel_overdue_orders() -> None:
     cancel_overdue()
+
+
+@celery_app.task(name="payments.refund", **RETRY)
+def refund_order(order_id: str) -> None:
+    refund(uuid.UUID(order_id))
+
+
+@celery_app.task(name="payments.refund_due")
+def refund_waiting_orders() -> None:
+    refund_due()
+
+
+@celery_app.task(name="payments.check_unconfirmed")
+def check_unconfirmed_payments() -> None:
+    check_unconfirmed()
 
 
 @celery_app.task(name="auth.cleanup")

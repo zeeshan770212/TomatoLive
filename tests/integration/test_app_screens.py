@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from app.api.web import mount_web
 from app.infrastructure.database import transaction
-from app.models import Payment, Restaurant, User
+from app.models import OrderEvent, Payment, Restaurant, User
 from app.modules.auth.security import create_token
 from app.modules.dispatch.engine import dispatch
 from tests.helpers import NEAR, bearer, code
@@ -124,11 +124,13 @@ def test_checkout_pays_once(shop: Shop) -> None:
     order_id = shop.order()["id"]
     with ThreadPoolExecutor(4) as pool:
         results = [r.json() for r in pool.map(lambda _: checkout(shop, order_id), range(4))]
-    assert sorted(r["processed"] for r in results) == [False, False, False, True]
+    assert all(r == {"paid": True, "razorpay": None} for r in results)
     order = shop.api.get(f"/api/orders/{order_id}", shop.customer).json()
     assert order["payment_status"] == "SUCCEEDED"
     with transaction() as session:
         assert session.scalar(select(func.count(Payment.id))) == 1
+        paid = OrderEvent.event_type == "PAYMENT_SUCCEEDED"
+        assert session.scalar(select(func.count(OrderEvent.id)).where(paid)) == 1
 
 
 def test_checkout_is_only_for_the_customers_own_open_order(shop: Shop) -> None:

@@ -43,6 +43,24 @@ class PaymentWebhookResponse(BaseModel):
     duplicate: bool = Field(description="This event was already recorded")
 
 
+class RazorpayCheckout(BaseModel):
+    """What Razorpay's payment window is opened with."""
+
+    key_id: str = Field(description="Public; it can only start payments")
+    order_id: str = Field(description="Razorpay's ID, not this API's")
+    amount: int = Field(description="In paise, as Razorpay expects it")
+    currency: str
+    seconds_left: int = Field(description="Until the unpaid order is cancelled")
+    name: str | None
+    email: str | None
+    phone: str | None
+
+
+class CheckoutResponse(BaseModel):
+    paid: bool
+    razorpay: RazorpayCheckout | None = Field(None, description="Set if the customer must pay")
+
+
 def _reject_constant(name: str) -> NoReturn:
     raise ValueError(f"{name} is not valid JSON")
 

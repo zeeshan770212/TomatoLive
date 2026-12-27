@@ -12,6 +12,8 @@ from prometheus_client import Counter, Gauge, Histogram
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.config import get_settings
+
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 task_id_var: ContextVar[str | None] = ContextVar("task_id", default=None)
 
@@ -74,6 +76,15 @@ _CONTENT_POLICY = "; ".join(
 )
 
 
+# Its payment window is a script of theirs that opens a frame of theirs. Card details are typed
+# there and never reach this application.
+_RAZORPAY_POLICY = (
+    "; script-src 'self' https://checkout.razorpay.com"
+    "; frame-src https://api.razorpay.com https://checkout.razorpay.com"
+    "; connect-src 'self' https://*.razorpay.com"
+)
+
+
 def security_headers(path: str, scheme: str) -> list[tuple[str, str]]:
     headers = [
         ("X-Content-Type-Options", "nosniff"),
@@ -82,7 +93,8 @@ def security_headers(path: str, scheme: str) -> list[tuple[str, str]]:
     ]
     # The API documentation page loads its scripts from a CDN.
     if not path.startswith(("/docs", "/redoc")):
-        headers.append(("Content-Security-Policy", _CONTENT_POLICY))
+        policy = _CONTENT_POLICY + (_RAZORPAY_POLICY if get_settings().razorpay_key_id else "")
+        headers.append(("Content-Security-Policy", policy))
     if scheme == "https":
         headers.append(("Strict-Transport-Security", "max-age=31536000"))
     return headers

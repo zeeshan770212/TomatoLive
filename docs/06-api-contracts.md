@@ -194,12 +194,15 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/payments/checkout` | Mock payment page; absent when `APP_ENV=production` |
+| `POST` | `/api/payments/checkout` | Customer. Returns `paid`, or what Razorpay's window needs. Without Razorpay keys a mock provider approves at once, and the path is absent when `APP_ENV=production` |
+| `POST` | `/api/payments/razorpay/confirm` | Customer. Razorpay's signed result from the browser; `400 INVALID_PAYMENT_SIGNATURE` if it does not verify |
+| `POST` | `/api/payments/razorpay/webhook` | Razorpay's events, authenticated by `X-Razorpay-Signature` |
 | `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
 | `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
 | `GET` | `/api/orders/{id}/route` | What is left of the journey, for drawing on a map: from the rider to the restaurant and the customer. Not for restaurants |
 | `GET` | `/api/restaurants/{id}/arrivals` | When the riders collecting its `READY` orders arrive; the restaurant itself only |
 | `GET` | `/api/operations/overview` | Counts, online riders, active orders; staff only |
+| `GET`, `POST` | `/api/operations/refunds`, `/{id}/retry` | Every level can look; retrying a refused refund needs Operations |
 
 Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie:
 

@@ -36,6 +36,8 @@ def test_validation_errors_do_not_leak_secrets() -> None:
         {"app_env": "evaluation", "jwt_secret_key": "replace-with-a-secure-secret"},
         {"app_env": "evaluation", "jwt_secret_key": STRONG, "dispatch_offer_timeout_seconds": 5},
         {"app_env": "evaluation", "jwt_secret_key": STRONG, "rider_offline_seconds": 90},
+        {"razorpay_key_id": "rzp_test_1"},
+        {"razorpay_key_id": "rzp_live_1", "razorpay_key_secret": "x"},
         {"app_env": "production", "jwt_secret_key": STRONG, "enable_eval_endpoints": True},
     ],
 )

@@ -141,7 +141,7 @@ def deliver(event: OutboxEvent) -> None:
             retry=False,  # the outbox already retries
         )
     if event.event_type == "REFUND_REQUIRED":
-        logger.warning("operations.refund_required", extra={"order_id": order_id})
+        celery_app.send_task("payments.refund", kwargs={"order_id": order_id}, retry=False)
 
     status = event.event_type.removeprefix("ORDER_")
     if status in ORDER_STATUSES:

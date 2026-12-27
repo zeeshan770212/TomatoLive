@@ -342,6 +342,7 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
 .checklist a { color: var(--ink); font-weight: 550; }
 .checklist li + li { margin-top: 0.4rem; }
 .rail { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 1.1rem; padding: 1.4rem clamp(1rem, 2.5vw, 2rem) 3rem; overflow-x: auto; align-items: start; }
+.devices .problem { margin-top: 0.4rem; }
 .rail > .problem { grid-column: 1 / -1; }
 .rail section { display: grid; gap: 0.8rem; }
 .rail h2 { font-size: 1.15rem; }

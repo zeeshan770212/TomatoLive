@@ -1,20 +1,22 @@
 """What the operations screen shows. Admins only."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app.api.types import UtcDatetime, errors
+from app.api.types import Limit, Money, Offset, UtcDatetime, errors, page, to_major
 from app.infrastructure.database import transaction
-from app.models import DispatchOffer, Order, Rider
-from app.modules.auth.dependencies import Principal, require
+from app.models import DispatchOffer, Order, Payment, Restaurant, Rider
+from app.modules.auth.dependencies import Principal, require, require_staff
 from app.modules.locations.store import online_positions
 from app.modules.orders.listing import FINISHED
 from app.modules.orders.schemas import OrderResponse
 from app.modules.orders.view import order_responses
+from app.modules.payments import refunds
+from app.modules.staff.router import audit
 
 router = APIRouter(prefix="/api/operations", tags=["operations"])
 
@@ -94,4 +96,79 @@ def overview(_: Annotated[Principal, Depends(require("ADMIN"))]) -> Overview:
             for rider in riders
         ],
         active_orders=active,
+    )
+
+
+class Refund(BaseModel):
+    id: uuid.UUID
+    order_id: uuid.UUID
+    restaurant: str
+    amount: Money
+    why: str | None = Field(description="Why the order was cancelled")
+    status: Literal["PENDING", "PROCESSED", "FAILED"]
+    problem: str | None = Field(description="What the payment provider said, if it refused")
+    payment_reference: str | None = Field(description="To find the payment at the provider")
+    requested_at: UtcDatetime
+    refunded_at: UtcDatetime | None
+
+
+class Refunds(BaseModel):
+    refunds: list[Refund]
+    has_more: bool
+
+
+@router.get("/refunds", summary="Money going back to customers", responses=errors(401, 403))
+def list_refunds(
+    _: Annotated[Principal, Depends(require("ADMIN"))], limit: Limit = 50, offset: Offset = 0
+) -> Refunds:
+    """Refused refunds first, because they need someone; then the newest."""
+    with transaction() as session:
+        rows = session.execute(
+            _REFUNDS.order_by(
+                Payment.refund_status != "FAILED", Payment.refund_requested_at.desc(), Payment.id
+            )
+            .limit(limit + 1)
+            .offset(offset)
+        ).all()
+    shown, has_more = page(rows, limit)
+    return Refunds(refunds=[_refund(*row) for row in shown], has_more=has_more)
+
+
+@router.post(
+    "/refunds/{payment_id}/retry",
+    summary="Try a refused refund again",
+    responses=errors(401, 403, 404, 409),
+)
+def retry_refund(
+    payment_id: uuid.UUID, staff: Annotated[Principal, Depends(require_staff("OPERATIONS"))]
+) -> Refund:
+    with transaction() as session:
+        payment = refunds.retry(session, payment_id)
+        audit(session, staff, "refund.retry", "order", payment.order_id)
+        session.flush()
+        return _refund(*session.execute(_REFUNDS.where(Payment.id == payment_id)).one())
+
+
+_REFUNDS = (
+    select(Payment, Order.cancellation_reason, Restaurant.name)
+    .join(Order, Order.id == Payment.order_id)
+    .join(Restaurant, Restaurant.id == Order.restaurant_id)
+    .where(Payment.refund_status.is_not(None))
+)
+
+
+def _refund(payment: Payment, why: str | None, restaurant: str) -> Refund:
+    return Refund.model_validate(
+        {
+            "id": payment.id,
+            "order_id": payment.order_id,
+            "restaurant": restaurant,
+            "amount": to_major(payment.amount_minor),
+            "why": why,
+            "status": payment.refund_status,
+            "problem": payment.refund_error,
+            "payment_reference": payment.provider_payment_id,
+            "requested_at": payment.refund_requested_at,
+            "refunded_at": payment.refunded_at,
+        }
     )

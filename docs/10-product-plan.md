@@ -29,7 +29,6 @@ rider locations in Redis, live tracking with ETA, signed webhooks, grounded AI s
 
 | Gap | Effect today | Phase |
 |---|---|---|
-| `POST /api/payments/checkout` works in every environment | On a production site any customer could mark an order paid without paying | 1 |
 | No rate limiting; only the settings exist | Password guessing, and anyone can use up the AI quota | 1 |
 | No logout, token revocation, or password reset; the web token sits in `localStorage` | A stolen token works until it expires (60 minutes); a forgotten password means a lost account | 1 |
 | Email and phone are never verified | Fake accounts | 1 |
@@ -37,7 +36,6 @@ rider locations in Redis, live tracking with ETA, signed webhooks, grounded AI s
 | A restaurant cannot decline a `PLACED` order, and nothing times out | A paid order can wait for ever | 2 |
 | No distance check when ordering | A customer can order from another city | 2 |
 | Delivery fee and tax are always zero | No revenue and no valid bill | 2 |
-| Refunds are only logged as needed, never made | The customer's money is not returned | 3 |
 | A rider cannot drop an accepted order | A breakdown strands the order | 4 |
 | Every list is capped, with no paging or search | Fails once there are many restaurants or orders | 2 |
 
@@ -122,7 +120,7 @@ with clear modules; splitting it into microservices would add failure modes with
 |---|---|---|
 | **1. Secure base** | Contract tests; sessions, codes, password reset; rate limits; staff permissions and audit log; approval of restaurants and riders; file uploads; mock payment locked out of production | Every route is tested against every wrong user, and an unapproved restaurant or rider cannot trade |
 | **2. Real ordering** | Categories, sizes, add-ons, photos, opening hours; delivery area; search, filters, paging; addresses; cart; fees, tax, coupons; preparation time, decline, timeout | A customer finds food nearby and gets a correct bill; no order can wait for ever |
-| **3. Money** | Gateway in test mode, retries, automatic refunds, cash on delivery, invoices, a double-entry ledger, commission, restaurant and rider payouts | The ledger balances for every order, refund, and tip in a simulated day |
+| **3. Money** | Done: gateway in test mode, retries, automatic refunds of cancelled orders. To do: partial refunds, cash on delivery, invoices, a double-entry ledger, commission, restaurant and rider payouts | The ledger balances for every order, refund, and tip in a simulated day |
 | **4. Delivery quality** | Decline and drop, reassignment, delivery code, road-based ETA, notifications, ratings, issue reports, support tickets, two-order batching, surge-aware assignment | Every failure (rider gone, customer absent, wrong item) has a path that ends properly |
 | **5. Apps and polish** | Redesigned customer, restaurant, rider, and staff apps; installable on phones; accessibility; browser tests of every main journey | Each role completes its journeys on a phone without help |
 | **6. Launch** | Hosting, staging, monitoring, alerts, backups and restore drill, simulator and load test, security review | Section 5 targets are met on the hosted system |

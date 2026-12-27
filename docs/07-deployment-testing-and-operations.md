@@ -278,6 +278,10 @@ The following are the initial configuration contract. Values are defaults for lo
 | `PASSWORD_HASH_SCHEME` | `argon2id` | No | Password hashing policy |
 | `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | Yes for evaluation | Exact test secret required by the assignment |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | `300` | No | Accepted webhook timestamp window |
+| `RAZORPAY_KEY_ID` | empty | No | Turns on Razorpay, together with the secret. Only test keys (`rzp_test_...`) are accepted |
+| `RAZORPAY_KEY_SECRET` | empty | Yes | Signs in to Razorpay's API and checks payments that the browser reports |
+| `RAZORPAY_WEBHOOK_SECRET` | empty | Yes | Checks Razorpay's events; without it the worker asks Razorpay instead |
+| `RAZORPAY_API_URL` | `https://api.razorpay.com/v1` | No | Changed only to test against a stand-in |
 | `ENABLE_EVAL_ENDPOINTS` | `false` normally; `true` in evaluator deployment | Yes | Enables the exact `/api/eval/actors` hook |
 | `EVAL_MAX_RIDERS` | `500` | No | Safe actor creation limit; must include 100-rider test |
 | `EVAL_MAX_RESTAURANTS` | `100` | No | Evaluation fixture safety limit |

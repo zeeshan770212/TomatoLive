@@ -18,6 +18,7 @@ from app.modules.locations.router import router as locations_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.operations.router import router as operations_router
 from app.modules.orders.router import router as orders_router
+from app.modules.payments import razorpay
 from app.modules.payments.router import checkout_router
 from app.modules.payments.router import router as payments_router
 from app.modules.pricing.coupons import router as coupons_router
@@ -68,8 +69,8 @@ def create_app() -> FastAPI:
         health.router,
     ):
         app.include_router(router)
-    # The mock provider approves every payment, so it must never run where food is really sold.
-    if settings.app_env != "production":
+    # Without Razorpay every payment is approved, which must never happen where food is really sold.
+    if settings.app_env != "production" or razorpay.enabled():
         app.include_router(checkout_router)
     if settings.enable_eval_endpoints:
         app.include_router(evaluation_router)
