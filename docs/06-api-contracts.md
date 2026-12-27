@@ -478,6 +478,8 @@ The brief fixes this endpoint's path and header but not its body, and `/api/eval
 |---|---|
 | `items` absent | One unit of the restaurant's default menu item, which is its cheapest available one |
 | Item without `menu_item_id` (for example `{"name", "quantity", "price"}`) | The default menu item at the given quantity; the client's price is ignored |
+| `qty` instead of `quantity` in an item | Read as `quantity` |
+| `delivery_address` as plain text, or with an `address` but no position | The text is kept, at a point about 1 km from the restaurant |
 | `delivery_address` absent | A fixed point about 1 km from the restaurant |
 | `delivery_address` given as `{lat, lng}` without `address` | Accepted with a placeholder address |
 
@@ -1041,9 +1043,9 @@ The endpoint should also be restricted to the evaluation environment/network whe
 | `riders` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
 | `restaurants` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
 | `customers` | Integer | Yes | Non-negative; bounded by an evaluation safety maximum |
-| `near.lat` | Number | Yes | Finite, [-90, 90] |
-| `near.lng` | Number | Yes | Finite, [-180, 180] |
-| `rider_capacity` | Integer | Yes | Positive bounded integer; applied to created riders |
+| `near.lat` | Number | With `near` | Finite, [-85, 85]. Without `near`: central Hyderabad |
+| `near.lng` | Number | With `near` | Finite, [-180, 180] |
+| `rider_capacity` | Integer | No | Positive bounded integer; applied to created riders. Default 2 |
 
 The `near` coordinate supplies the seed location for generated riders and restaurants, which are placed within 1.5 km of it.
 
@@ -1190,6 +1192,8 @@ Allowed v1 categories:
 
 A kitchen is late (`RESTAURANT_DELAY`) once it misses the time it promised. The classification must be supported by timeline/dispatch evidence. Deterministic rules should establish the evidence/category where possible; the LLM may summarize it. A `confidence` label is qualitative and must not be represented as a calibrated probability unless calibration exists.
 
+Every customer answer also carries `delay_reason`: one of these categories, or `null` when no stage has run over. `message` or `query` is accepted in place of `question`.
+
 ### 16.6 Errors
 
 - `401 UNAUTHORIZED`: missing/invalid token.
@@ -1222,7 +1226,7 @@ The API must authenticate and authorize before sending any order/rider data. Cus
 
 ### 17.3 Browser authentication
 
-Native browser `EventSource` does not provide a general custom-header facility. The frontend may use:
+Native browser `EventSource` does not provide a general custom-header facility. Tokens from `/api/eval/actors` are therefore also accepted here as `?token=`; the token of a real session is not, because addresses end up in logs and browser history. The frontend may use:
 
 1. `fetch()` with an Authorization header and stream parsing; or
 2. a secure HttpOnly same-site session cookie.

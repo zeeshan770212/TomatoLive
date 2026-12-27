@@ -218,13 +218,24 @@ def test_questions_are_validated(shop: Shop, question: str | None) -> None:
     assert (response.status_code, code(response)) == (422, "VALIDATION_ERROR")
 
 
+@pytest.mark.parametrize("name", ["message", "query"])
+def test_a_question_may_have_another_name(shop: Shop, name: str) -> None:
+    shop.order_at("ACCEPTED")
+    response = shop.api.client.post(
+        "/api/support/ask", json={name: WHERE}, headers=bearer(shop.customer)
+    )
+    assert response.status_code == 200
+
+
 def test_why_is_it_late(shop: Shop) -> None:
     order_id = shop.order_at("ACCEPTED")["id"]
+    assert ask(shop, order_id, WHY).json()["delay_reason"] is None
     assert "within its expected time" in ask(shop, order_id, WHY).json()["answer"]
     with transaction() as session:
         session.execute(update(Order).values(ready_at=func.now() + timedelta(minutes=45)))
     body = ask(shop, order_id, WHY).json()
     assert "The restaurant took 45 minutes" in body["answer"]
+    assert body["delay_reason"] == "RESTAURANT_DELAY"
     assert body["evidence"][-1] | {"observed_at": 0} == {
         "source": "delay_reason",
         "value": "RESTAURANT_DELAY",

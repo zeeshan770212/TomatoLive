@@ -73,6 +73,13 @@ def test_bad_requests_create_nothing(api: Api, bad: dict[str, object]) -> None:
         assert session.scalar(select(func.count()).select_from(User)) == 0
 
 
+def test_place_and_capacity_have_defaults(api: Api) -> None:
+    body = {"riders": 1, "restaurants": 1, "customers": 1}
+    response = api.client.post("/api/eval/actors", json=body)
+    assert response.status_code == 200
+    assert response.json()["riders"][0]["capacity"] == 2
+
+
 def test_redis_failure_creates_nothing(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     def down(_: object) -> None:
         raise RedisConnectionError

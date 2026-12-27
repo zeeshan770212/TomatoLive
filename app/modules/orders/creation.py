@@ -136,6 +136,7 @@ def _basket(session: Session, customer: Principal, request: CreateOrderRequest) 
     lines = _price_lines(session, request)
     address = request.delivery_address or DeliveryAddress(
         # Evaluation deployments only: a point about 1 km from the restaurant.
+        address=request.address_text,
         lat=restaurant.latitude + (0.009 if restaurant.latitude < 80 else -0.009),
         lng=restaurant.longitude,
     )

@@ -42,9 +42,11 @@ def mount_web(app: FastAPI, dist: Path = DIST) -> None:
 
     app.add_exception_handler(404, missing)
     for name in PAGES:
-        app.add_api_route(f"/{name}", page, include_in_schema=False)
+        app.add_api_route(f"/{name}", page, methods=["GET", "HEAD"], include_in_schema=False)
         if name:
-            app.add_api_route(f"/{name}/{{path:path}}", page, include_in_schema=False)
+            app.add_api_route(
+                f"/{name}/{{path:path}}", page, methods=["GET", "HEAD"], include_in_schema=False
+            )
     app.mount("/assets", StaticFiles(directory=dist / "assets"))
     if (dist / "favicon.svg").is_file():
         app.add_api_route(

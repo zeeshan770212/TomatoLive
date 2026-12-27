@@ -1,7 +1,8 @@
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.api.types import Latitude, Longitude, Money, UtcDatetime, text
 
@@ -24,6 +25,13 @@ class OrderItemRequest(BaseModel):
         default_factory=list, description="Chosen sizes and add-ons, from the menu"
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_qty(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "qty" in data and "quantity" not in data:
+            return {**data, "quantity": data["qty"]}
+        return data
+
 
 class DeliveryAddress(BaseModel):
     address: text(500) | None = None  # type: ignore[valid-type]
@@ -33,7 +41,8 @@ class DeliveryAddress(BaseModel):
 
 class CreateOrderRequest(BaseModel):
     """`items`, `items[].menu_item_id`, `delivery_address`, and its `address` may be omitted
-    only on evaluation deployments. Prices and totals sent by the client are ignored."""
+    only on evaluation deployments, where `delivery_address` may also be plain text. Prices and
+    totals sent by the client are ignored."""
 
     restaurant_id: uuid.UUID
     items: Annotated[list[OrderItemRequest], Field(min_length=1, max_length=50)] | None = None
@@ -43,6 +52,21 @@ class CreateOrderRequest(BaseModel):
     expected_total: float | None = Field(
         None, description="The total the customer was shown. If it has changed: `PRICE_CHANGED`"
     )
+    # An address without a position, which `missing_fields` refuses except in evaluation.
+    address_text: SkipJsonSchema[text(500) | None] = None  # type: ignore[valid-type]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_address_without_position(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = {key: value for key, value in data.items() if key != "address_text"}
+        address = data.get("delivery_address")
+        if isinstance(address, dict) and not {"lat", "lng"} & address.keys():
+            address = address.get("address")
+        if isinstance(address, str):
+            data |= {"delivery_address": None, "address_text": address}
+        return data
 
     def missing_fields(self) -> list[str]:
         """Fields that are required everywhere except on evaluation deployments."""

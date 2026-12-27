@@ -24,6 +24,15 @@ class SupportRequest(BaseModel):
     question: text(2000) | None = Field(None, examples=["Where is my order?"])  # type: ignore[valid-type]
     mode: Literal["CUSTOMER_SUPPORT", "DELAY_CLASSIFICATION"] = "CUSTOMER_SUPPORT"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_other_names(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "question" not in data:
+            for name in ("message", "query"):
+                if name in data:
+                    return {**data, "question": data[name]}
+        return data
+
     @model_validator(mode="after")
     def _needs_a_question(self) -> Self:
         if self.mode == "CUSTOMER_SUPPORT" and self.question is None:
@@ -43,6 +52,9 @@ class SupportAnswer(BaseModel):
     answer: str
     grounded: Literal[True] = True
     generated_by: Literal["model", "template"]
+    delay_reason: Reason | None = Field(
+        description="Which stage has taken too long, by fixed rules. Null if none has"
+    )
     evidence: list[Evidence]
 
 
@@ -88,5 +100,6 @@ async def ask(body: SupportRequest, principal: CurrentUser) -> SupportAnswer | D
         order_id=toolbox.facts.order_id,
         answer=answer,
         generated_by=written_by,
+        delay_reason=None if toolbox.delay.reason == "UNKNOWN" else toolbox.delay.reason,
         evidence=[Evidence(**item) for item in toolbox.evidence()],
     )

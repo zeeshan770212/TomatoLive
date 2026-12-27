@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import and_, func, select
 
@@ -111,6 +111,25 @@ def visitor(request: Request) -> Principal | None:
     return None
 
 
+def stream_principal(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    token: Annotated[
+        str | None,
+        Query(description="For `EventSource`, which cannot send headers. Evaluation tokens only"),
+    ] = None,
+) -> tuple[Principal, TokenClaims]:
+    """Who is following a stream. Addresses end up in logs and history, so the token of a real
+    session is accepted only in the header."""
+    if credentials is None and token:
+        claims = read_token(token)
+        if claims.session_id:
+            raise unauthorized("Send this token in the Authorization header")
+    else:
+        claims = current_claims(credentials)
+    return current_principal(claims), claims
+
+
 Visitor = Annotated[Principal | None, Depends(visitor)]
 CurrentUser = Annotated[Principal, Depends(current_principal)]
+StreamUser = Annotated[tuple[Principal, TokenClaims], Depends(stream_principal)]
 CurrentCustomer = Annotated[Principal, Depends(require("CUSTOMER"))]

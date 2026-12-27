@@ -204,7 +204,8 @@ curl -N $API/api/orders/$ORDER_ID/track -H "$CUSTOMER"
 
 The stream closes after `DELIVERED` or `CANCELLED`. After any other disconnect, reconnect and the new
 `snapshot` has the current state. Browsers' `EventSource` cannot send the `Authorization` header, so
-use `fetch` and read the response body as a stream.
+use `fetch` and read the response body as a stream. A token from `/api/eval/actors` also works in the
+address, as `?token=`; a signed-in user's token does not, because addresses end up in logs.
 
 ### Handing over the food
 
@@ -250,6 +251,8 @@ trip to the restaurant and 3 minutes of handling. It is `null` when the rider's 
 ```bash
 curl -s $API/api/support/ask -H "$CUSTOMER" -H "$JSON" -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"Why is it late?\"}" | jq
 ```
+
+The reply also has `delay_reason`, such as `RIDER_TIMEOUT`, or `null` if nothing has run over.
 
 It works without an AI: answers are then written from the order data, and say
 `"generated_by": "template"`. To have an AI write them, get a free key from

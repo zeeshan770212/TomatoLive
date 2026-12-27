@@ -249,6 +249,23 @@ def test_only_people_involved_in_the_order_may_watch(
             assert stream.next("snapshot")["tracking_state"] == "LIVE"
 
 
+def test_only_evaluation_tokens_may_be_in_the_address(
+    shop: Shop, trip: Trip, servers: list[str]
+) -> None:
+    path = f"{servers[0]}/api/orders/{trip.order_id}/track"
+    evaluation = create_token(uuid.UUID(shop.customer["id"]), "CUSTOMER", timedelta(minutes=5))
+    with httpx.stream("GET", path, params={"token": evaluation}) as stream:
+        assert stream.status_code == 200
+    session = create_token(
+        uuid.UUID(shop.customer["id"]), "CUSTOMER", timedelta(minutes=5), uuid.uuid4()
+    )
+    for token in (session, "nonsense", ""):
+        refused = httpx.get(path, params={"token": token})
+        assert (refused.status_code, code(refused)) == (401, "UNAUTHORIZED")
+    other = f"{servers[0]}/api/orders/{trip.order_id}"
+    assert httpx.get(other, params={"token": evaluation}).status_code == 401
+
+
 def test_reconnecting_shows_the_current_state(trip: Trip, track: Track) -> None:
     with track(trip.order_id) as stream:
         assert stream.next("snapshot")["status"] == "READY"

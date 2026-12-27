@@ -11,10 +11,12 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/live", summary="Process is running")
+@router.head("/live", include_in_schema=False)
 def live() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@router.head("/ready", include_in_schema=False)
 @router.get(
     "/ready",
     summary="Process can reach PostgreSQL and Redis",

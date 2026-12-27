@@ -36,8 +36,8 @@ class EvalActorsRequest(BaseModel):
     riders: Count
     restaurants: Count
     customers: Count
-    near: Near
-    rider_capacity: Annotated[int, Field(ge=1, le=100, strict=True)]
+    near: Near = Near(lat=17.385, lng=78.4867)
+    rider_capacity: Annotated[int, Field(ge=1, le=100, strict=True)] = 2
 
     @field_validator("riders", "restaurants", "customers")
     @classmethod

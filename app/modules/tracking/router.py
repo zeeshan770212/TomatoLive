@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.types import errors
 from app.errors import ForbiddenError
-from app.modules.auth.dependencies import CurrentClaims, CurrentUser, Principal, require
+from app.modules.auth.dependencies import CurrentUser, Principal, StreamUser, require
 from app.modules.locations.store import last_position
 from app.modules.tracking import arrivals, roads
 from app.modules.tracking.eta import Point
@@ -38,9 +38,7 @@ data: {"order_id":"...","seconds":452,"minutes":8,"target":"DELIVERY","phase":"T
         **errors(401, 403, 404, 503),
     },
 )
-async def track_order(
-    order_id: uuid.UUID, request: Request, principal: CurrentUser, claims: CurrentClaims
-) -> TrackingResponse:
+async def track_order(order_id: uuid.UUID, request: Request, user: StreamUser) -> TrackingResponse:
     """Server-Sent Events: a `snapshot` first, then changes as they happen.
 
     Events are `snapshot`, `status`, `assignment`, `location`, `eta`, `location_stale`, and
@@ -49,8 +47,9 @@ async def track_order(
     reconnect: the new snapshot has the current state.
 
     Browsers' `EventSource` cannot send the `Authorization` header, so use `fetch` and read the
-    response body as a stream.
+    response body as a stream. Tokens from `/api/eval/actors` also work as `?token=`.
     """
+    principal, claims = user
     tracker = Tracker(request.app.state.tracking, principal, order_id, claims.expires_at)
     await tracker.open()
     return TrackingResponse(tracker)

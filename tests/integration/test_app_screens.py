@@ -196,6 +196,7 @@ def test_pages_are_served_without_hiding_errors(tmp_path: Path) -> None:
     client = TestClient(app)
     for path in ("/", "/login", "/restaurants/1", "/orders/1", "/rider", "/ops"):
         assert client.get(path).text == "<h1>app</h1>"
+        assert client.head(path).status_code == 200  # link checkers ask this way
     assert client.get("/assets/a.js").text == "1"
     for path in ("/api/nothing", "/demo", "/unknown", "/assets/../index.html"):
         assert client.get(path).json()["error"]["code"] == "NOT_FOUND"

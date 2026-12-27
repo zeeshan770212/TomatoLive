@@ -173,15 +173,23 @@ def test_simplified_bodies_work_only_on_evaluation_deployments(
         ({}, default),
         ({"items": [{"name": "Pizza", "quantity": 3, "price": 9}]}, 3 * default),
         ({"delivery_address": {"lat": 17.4, "lng": 78.5}}, default),
+        ({"items": [{"name": "Pizza", "qty": 2}]}, 2 * default),
+        ({"delivery_address": "12 MG Road"}, default),
+        ({"delivery_address": {"address": "12 MG Road"}}, default),
     ]
     for extra, total in bodies:
         response = shop.api.order(shop.customer, {"restaurant_id": restaurant_id} | extra)
         assert (response.status_code, response.json()["total"]) == (201, total)
+    with transaction() as session:
+        texts = session.scalars(select(Order.delivery_address_text)).all()
+    assert texts.count("12 MG Road") == 2
 
     monkeypatch.setattr(get_settings(), "enable_eval_endpoints", False)
     response = shop.api.order(shop.customer, {"restaurant_id": restaurant_id})
     fields = {f["field"] for f in response.json()["error"]["details"]["fields"]}
     assert (response.status_code, fields) == (422, {"items", "delivery_address"})
+    vague = full_body(shop, delivery_address="12 MG Road")
+    assert shop.api.order(shop.customer, vague).status_code == 422
     assert shop.api.order(shop.customer, full_body(shop)).status_code == 201
 
 
