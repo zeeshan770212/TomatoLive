@@ -356,7 +356,8 @@ def test_two_orders_race_for_the_last_slot(city: Callable[..., World]) -> None:
 def test_accepting_races_the_deadline(city: Callable[..., World]) -> None:
     world = city([100], orders=24, capacity=24)
     seen = Counter[str]()
-    for step, order_id in enumerate(world.order_ids):
+    left_ms = 8.0  # follows the speed of this machine, so that the race stays close on any
+    for order_id in world.order_ids:
         dispatch(order_id)
         (offer,) = offers(order_id)
         now = func.clock_timestamp()
@@ -364,13 +365,14 @@ def test_accepting_races_the_deadline(city: Callable[..., World]) -> None:
             DispatchOffer,
             offer.id,
             offered_at=now - timedelta(seconds=30),
-            expires_at=now + timedelta(milliseconds=step),
+            expires_at=now + timedelta(milliseconds=left_ms),
         )
         result, *_ = together(lambda offer=offer: accept(offer), *[expire_offers] * 2)
         expire_offers()
         final = offers(order_id)[0].status
         assert (result, final) in {("ACCEPTED", "ACCEPTED"), ("OFFER_EXPIRED", "EXPIRED")}
         seen[final] += 1
+        left_ms *= 0.6 if final == "ACCEPTED" else 1.6
     assert len(seen) == 2, f"the race always went one way: {seen}"
 
 
