@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type MenuItem, type OptionGroup } from "../api";
+import { basePrice } from "../basket";
 import { Action, Dialog, Icon, Problem, rupees } from "../ui";
 
 const rule = (g: OptionGroup) =>
@@ -19,7 +20,7 @@ export function ChooseDialog({ dish, onClose, onAdd }: { dish: MenuItem; onClose
   );
   const inGroup = (g: OptionGroup) => g.options.filter((o) => chosen.includes(o.id));
   const missing = dish.option_groups.find((g) => inGroup(g).length < g.min_choices);
-  const price = dish.option_groups.flatMap(inGroup).reduce((sum, o) => sum + o.price, dish.price);
+  const price = dish.option_groups.flatMap(inGroup).reduce((sum, o) => sum + o.price, basePrice(dish));
   return (
     <Dialog title={dish.name} onClose={onClose}>
       {dish.option_groups.map((g, n) => {
@@ -45,7 +46,7 @@ export function ChooseDialog({ dish, onClose, onAdd }: { dish: MenuItem; onClose
                     }}
                   />
                   <span>{o.name}</span>
-                  <span>{o.is_available ? o.price > 0 && `+ ${rupees(o.price)}` : "Sold out"}</span>
+                  <span>{o.is_available ? (g.sets_price ? rupees(o.price) : o.price > 0 && `+ ${rupees(o.price)}`) : "Sold out"}</span>
                 </label>
               );
             })}
@@ -59,7 +60,7 @@ export function ChooseDialog({ dish, onClose, onAdd }: { dish: MenuItem; onClose
   );
 }
 
-type Kind = "one" | "any" | "own";
+type Kind = "size" | "one" | "any" | "own";
 type Draft = { key: number; name: string; kind: Kind; min: number; max: number; options: DraftOption[] };
 type DraftOption = { key: number; id?: string; name: string; price: string; is_available: boolean };
 
@@ -69,7 +70,7 @@ const newGroup = (kind: Kind, name: string): Draft => ({ key: ++keys, name, kind
 const toDraft = (g: OptionGroup): Draft => ({
   key: ++keys,
   name: g.name,
-  kind: g.min_choices === 1 && g.max_choices === 1 ? "one" : g.min_choices === 0 && g.max_choices === g.options.length ? "any" : "own",
+  kind: g.sets_price ? "size" : g.min_choices === 1 && g.max_choices === 1 ? "one" : g.min_choices === 0 && g.max_choices === g.options.length ? "any" : "own",
   min: g.min_choices,
   max: g.max_choices,
   options: g.options.map((o) => ({ key: ++keys, id: o.id, name: o.name, price: o.price ? String(o.price) : "", is_available: o.is_available })),
@@ -87,16 +88,19 @@ export function OptionsDialog({ path, dish, onClose, onSaved }: { path: string; 
     setProblem("");
     const body = groups.map((g) => {
       const options = g.options.filter((o) => o.name.trim());
-      const [min, max] = g.kind === "one" ? [1, 1] : g.kind === "any" ? [0, options.length] : [g.min, g.max];
+      const [min, max] = g.kind === "one" || g.kind === "size" ? [1, 1] : g.kind === "any" ? [0, options.length] : [g.min, g.max];
       return {
         name: g.name.trim(),
         min_choices: min,
         max_choices: max,
+        sets_price: g.kind === "size",
         options: options.map((o) => ({ id: o.id, name: o.name.trim(), price: Number(o.price || 0), is_available: o.is_available })),
       };
     });
     const wrong = body.find((g) => !g.name || !g.options.length);
     if (wrong) return setProblem(wrong.name ? `Add at least one choice to ${wrong.name}.` : "Give every group a name.");
+    const unpriced = body.find((g) => g.sets_price && g.options.some((o) => o.price < 1));
+    if (unpriced) return setProblem(`Give every choice in ${unpriced.name} its full price.`);
     const odd = body.find((g) => g.min_choices > g.max_choices || g.max_choices > g.options.length);
     if (odd) return setProblem(`${odd.name} has ${odd.options.length} choices, so its limits don't work.`);
     const short = body.find((g) => g.options.filter((o) => o.is_available).length < g.min_choices);
@@ -106,19 +110,23 @@ export function OptionsDialog({ path, dish, onClose, onSaved }: { path: string; 
     onClose();
   };
 
+  const sized = groups.some((g) => g.kind === "size");
   return (
     <Dialog title={`Choices for ${dish.name}`} onClose={onClose}>
       <p className="soft">
-        The dish costs {rupees(dish.price)}. Each choice can add to that, or cost nothing extra.
+        {sized
+          ? "Each size has its own full price. Add-ons cost extra on top of it."
+          : `The dish costs ${rupees(dish.price)}. Add sizes if half, single, or full plates have their own prices. Add-ons cost extra on top.`}
       </p>
       {groups.map((g) => (
         <section key={g.key} className="group-edit">
           <div className="row">
             <input aria-label="Group name" placeholder="Size, Extras…" value={g.name} maxLength={100} onChange={(e) => edit(g.key, { name: e.target.value })} />
             <select aria-label="How many can customers choose?" value={g.kind} onChange={(e) => edit(g.key, { kind: e.target.value as Kind })}>
-              <option value="one">Must choose one</option>
-              <option value="any">Can choose any</option>
-              <option value="own">Set limits</option>
+              {(!sized || g.kind === "size") && <option value="size">Sizes, each with a full price</option>}
+              <option value="one">Must choose one, extra cost</option>
+              <option value="any">Can choose any, extra cost</option>
+              <option value="own">Set limits, extra cost</option>
             </select>
             <button type="button" className="quiet danger" onClick={() => setGroups(groups.filter((x) => x !== g))}>
               Remove
@@ -140,7 +148,7 @@ export function OptionsDialog({ path, dish, onClose, onSaved }: { path: string; 
             {g.options.map((o) => (
               <li key={o.key}>
                 <input aria-label="Choice" placeholder="Choice" value={o.name} maxLength={100} onChange={(e) => editOption(g, o.key, { name: e.target.value })} />
-                <input aria-label={`Extra price of ${o.name || "this choice"} in rupees`} type="number" inputMode="decimal" min={0} step="0.01" placeholder="+ ₹0" value={o.price} onChange={(e) => editOption(g, o.key, { price: e.target.value })} />
+                <input aria-label={`${g.kind === "size" ? "Full" : "Extra"} price of ${o.name || "this choice"} in rupees`} type="number" inputMode="decimal" min={0} step="0.01" placeholder={g.kind === "size" ? "₹ price" : "+ ₹0"} value={o.price} onChange={(e) => editOption(g, o.key, { price: e.target.value })} />
                 <label className="switch">
                   <input type="checkbox" role="switch" checked={o.is_available} onChange={(e) => editOption(g, o.key, { is_available: e.target.checked })} />
                   {o.is_available ? "On sale" : "Sold out"}
@@ -158,9 +166,11 @@ export function OptionsDialog({ path, dish, onClose, onSaved }: { path: string; 
       ))}
       {groups.length < 10 && (
         <div className="row">
-          <button type="button" className="secondary" onClick={() => setGroups([...groups, newGroup("one", "Size")])}>
-            Add sizes
-          </button>
+          {!sized && (
+            <button type="button" className="secondary" onClick={() => setGroups([...groups, newGroup("size", "Size")])}>
+              Add sizes
+            </button>
+          )}
           <button type="button" className="secondary" onClick={() => setGroups([...groups, newGroup("any", "Add-ons")])}>
             Add add-ons
           </button>

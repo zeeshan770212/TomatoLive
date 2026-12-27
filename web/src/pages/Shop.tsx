@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Address, api, type MenuItem, type Order, type Quote, type Restaurant, usePages, usePoll } from "../api";
-import { pick, type Picked, sameLine } from "../basket";
+import { hasSizes, pick, type Picked, sameLine } from "../basket";
 import { Photo, Table } from "../art";
 import { StoreProvider, useStore } from "../store";
 import { Action, BillRows, bySection, FoodMark, hour, Icon, km, metres, More, Problem, rupees, Stepper, useTitle } from "../ui";
@@ -442,7 +442,10 @@ export function RestaurantPage() {
                     <div>
                       <FoodMark type={i.food_type} />
                       <strong>{i.name}</strong>
-                      <b>{rupees(i.price)}</b>
+                      <b>
+                        {hasSizes(i) && "From "}
+                        {rupees(i.price)}
+                      </b>
                       {i.description && <p>{i.description}</p>}
                     </div>
                     <div className="pick">

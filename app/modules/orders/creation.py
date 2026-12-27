@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.modules.auth.dependencies import Principal
 from app.modules.catalog.hours import is_open
-from app.modules.catalog.options import choose
+from app.modules.catalog.options import choose, unit_price
 from app.modules.orders.schemas import (
     CreateOrderRequest,
     DeliveryAddress,
@@ -87,7 +87,7 @@ class Line:
 
     @property
     def unit_price(self) -> int:
-        return self.item.price_minor + sum(o["price_minor"] for o in self.options)
+        return unit_price(self.item, self.options)
 
 
 @dataclass(frozen=True)

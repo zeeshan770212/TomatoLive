@@ -168,6 +168,42 @@ def test_sizes_and_add_ons_are_priced_and_kept(kitchen: Kitchen) -> None:
     assert [g["name"] for g in dish["option_groups"]] == ["Size"]
 
 
+def test_a_size_sets_the_price_and_add_ons_come_on_top(kitchen: Kitchen) -> None:
+    plates = [
+        {"name": "Single", "price": 120},
+        {"name": "Double", "price": 240},
+        {"name": "Mini", "price": 80, "is_available": False},
+    ]
+    saved = kitchen.set_options(size(options=plates, sets_price=True), EXTRAS).json()
+    single, double = (o["id"] for o in saved["option_groups"][0]["options"][:2])
+    egg = saved["option_groups"][1]["options"][1]["id"]
+    assert saved["price"] == 120  # the cheapest on sale, not the 200 it had
+    assert kitchen.quote(single).json()["subtotal"] == 120
+    placed = kitchen.order(double, egg, quantity=2)
+    line = placed.json()["items"][0]
+    assert (line["unit_price"], line["subtotal"]) == (255.5, 511)
+    assert code(kitchen.order(egg)) == "VALIDATION_ERROR"
+
+    # The dish's own price cannot drift away from its sizes, and outlives them.
+    url = f"/api/restaurants/{kitchen.owner['id']}/menu/{kitchen.dish}"
+    edited = kitchen.api.client.patch(url, json={"price": 999}, headers=bearer(kitchen.owner))
+    assert (edited.status_code, edited.json()["price"]) == (200, 120)
+    assert kitchen.set_options(EXTRAS).json()["price"] == 120
+    assert kitchen.quote().json()["subtotal"] == 120
+
+
+def test_sizes_need_a_full_price_and_exactly_one_choice(kitchen: Kitchen) -> None:
+    full = [{"name": "Half", "price": 90}, {"name": "Full", "price": 150}]
+    good = size(options=full, sets_price=True)
+    for groups in (
+        [size(sets_price=True)],  # Half has no price
+        [good | {"min_choices": 0}],
+        [good | {"max_choices": 2}],
+        [good, good | {"name": "Plate"}],
+    ):
+        assert kitchen.set_options(*groups).status_code == 422, groups
+
+
 def test_options_that_cannot_work_are_refused(kitchen: Kitchen, shop: Shop) -> None:
     off = [{"name": "Half", "is_available": False}, {"name": "Full", "is_available": False}]
     for group in (

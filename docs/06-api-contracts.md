@@ -182,7 +182,7 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `GET`, `POST` | `/api/staff/...` | Applications, customers, team, and audit log, by staff level |
 | `GET` | `/api/restaurants` | Public. Approved restaurants with something on sale; filter by `lat` and `lng`, `q`, `cuisine`, `open_only`, and `pure_veg`; `sort` by `nearest`, `price`, or `name`; paged |
 | `GET` | `/api/restaurants/{id}`, `/{id}/menu`, `/api/photos/{id}` | Public. One restaurant, its dishes, a photo |
-| `PUT` | `/api/restaurants/{id}/menu/{item_id}/options` | A dish's sizes and add-ons; the restaurant itself only |
+| `PUT` | `/api/restaurants/{id}/menu/{item_id}/options` | A dish's sizes and add-ons; the restaurant itself only. In a group with `sets_price`, the chosen option's price replaces the dish's; in others it is added |
 | `POST` | `/api/orders/quote` | Customer. The bill for a basket, by the same steps as ordering; saves nothing |
 | `GET` | `/api/coupons` | Customer. Coupons they can use now |
 | `GET`, `POST`, `PATCH` | `/api/staff/coupons`, `/{id}` | Every level can look; creating and stopping need Operations |

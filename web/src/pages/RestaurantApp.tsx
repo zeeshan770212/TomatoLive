@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router";
 import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant, uploadPhoto, usePages, usePoll } from "../api";
 import { Drawn, Photo } from "../art";
+import { hasSizes } from "../basket";
 import {
   Action, bySection, clock, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, More, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
 } from "../ui";
@@ -350,6 +351,7 @@ function Menu({ id, changed }: { id: string; changed: () => Promise<void> }) {
                   </span>
                   <small>{i.description}</small>
                   <span>
+                    {hasSizes(i) && "From "}
                     {rupees(i.price)}
                     {i.option_groups.length > 0 && <small>, with {i.option_groups.map((g) => g.name.toLowerCase()).join(", ")}</small>}
                   </span>
@@ -414,7 +416,7 @@ function DishDialog({
         run={async (v) => {
           const body = {
             name: v.name,
-            price: Number(v.price),
+            price: v.price ? Number(v.price) : undefined,
             food_type: v.food_type,
             description: v.description || (id ? "" : undefined),
             category: v.category || (id ? "" : undefined),
@@ -445,10 +447,14 @@ function DishDialog({
             </label>
           ))}
         </fieldset>
-        <label>
-          Price in rupees
-          <input name="price" type="number" inputMode="decimal" min="1" max="100000" step="0.01" defaultValue={dish?.price} required />
-        </label>
+        {dish && hasSizes(dish) ? (
+          <p className="soft">Each size has its own price. Change them under Choices.</p>
+        ) : (
+          <label>
+            Price in rupees
+            <input name="price" type="number" inputMode="decimal" min="1" max="100000" step="0.01" defaultValue={dish?.price} required />
+          </label>
+        )}
         <label>
           Menu section
           <input name="category" list="sections" defaultValue={dish?.category ?? ""} maxLength={60} placeholder="Starters, Biryani, Drinks…" />

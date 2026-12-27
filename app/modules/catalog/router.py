@@ -414,6 +414,7 @@ def add_item(restaurant_id: uuid.UUID, body: NewMenuItem, _: OwnRestaurant) -> M
 @router.patch(
     "/{restaurant_id}/menu/{item_id}",
     summary="Change a menu item",
+    description="A price is ignored while the dish has sizes, because those set it.",
     responses=errors(401, 403, 404),
 )
 def change_item(
@@ -429,7 +430,7 @@ def change_item(
             item.category = body.category or None
         if body.food_type is not None:
             item.food_type = body.food_type
-        if body.price is not None:
+        if body.price is not None and options.lowest_size(item.option_groups) is None:
             item.price_minor = round(body.price * 100)
         if body.is_available is not None:
             item.is_available = body.is_available
@@ -464,10 +465,15 @@ def set_item_photo(
 def set_options(
     restaurant_id: uuid.UUID, item_id: uuid.UUID, body: options.OptionGroups, _: OwnRestaurant
 ) -> MenuItemResponse:
-    """Replaces the whole list. Orders already placed keep what they were given."""
+    """Replaces the whole list. Orders already placed keep what they were given.
+
+    With a group that sets the price, the dish's own price becomes its cheapest size on sale."""
     with transaction() as session:
         item = _own_item(session, restaurant_id, item_id)
         item.option_groups = options.to_store(body, item.option_groups)
+        lowest = options.lowest_size(item.option_groups)
+        if lowest is not None:
+            item.price_minor = lowest
         session.flush()
         return _item(item)
 

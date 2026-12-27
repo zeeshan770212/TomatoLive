@@ -47,6 +47,8 @@ export type OptionGroup = {
   name: string;
   min_choices: number;
   max_choices: number;
+  /** For sizes: the chosen option's price is the price, not an extra. */
+  sets_price: boolean;
   options: { id: string; name: string; price: number; is_available: boolean }[];
 };
 export type MenuItem = {
