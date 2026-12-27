@@ -26,7 +26,9 @@ from app.modules.tracking.service import TrackedOrder, load_order
 
 logger = logging.getLogger(__name__)
 
-ACTIVE = Gauge("tracking_sse_connections_active", "Open tracking streams")
+ACTIVE = Gauge(
+    "tracking_sse_connections_active", "Open tracking streams", multiprocess_mode="livesum"
+)
 CLOSED = Counter("tracking_sse_disconnects_total", "Closed tracking streams", ["reason"])
 
 # Events can arrive late or twice, so a status is only sent if it moves the order forward.

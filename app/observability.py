@@ -15,7 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 task_id_var: ContextVar[str | None] = ContextVar("task_id", default=None)
 
-APP_INFO = Gauge("app_info", "Process identity", ["service", "env"])
+APP_INFO = Gauge("app_info", "Process identity", ["service", "env"], multiprocess_mode="mostrecent")
 HTTP_REQUESTS = Counter("http_requests_total", "HTTP requests", ["method", "route", "status"])
 HTTP_DURATION = Histogram(
     "http_request_duration_seconds", "Time until the response finishes", ["method", "route"]

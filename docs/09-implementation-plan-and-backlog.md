@@ -174,6 +174,19 @@ Left for later phases by design:
 | Response time | Median 5.1 s, max 7.5 s |
 | Provider key | Not found in any container's logs |
 
+**IMP-041 status, simulator (2026-12-27): done locally.** `scripts/simulator.py` plays 100 moving riders through the public API; Document 07, Section 16 describes it. On a separate Compose stack, on a laptop, with rate limits on and two API processes:
+
+| Profile | Delivered | Two riders | Most held | Refused by limits | `READY` to assigned |
+|---|---|---|---|---|---|
+| `mixed`: 200 orders, 27 offers ignored, 5 riders vanished | 200 | 0 | 2 of 2 | 0 | p50 1.1 s, p95 32.2 s |
+| `stress`: 300 orders in 2 minutes, accepts sent twice | 300 | 0 | 2 of 2 | 0 | p50 1.0 s, p95 1.6 s |
+| `one-account`: 300 orders in 40 seconds through one customer, each read every second | 300 | 0 | 2 of 2 | 0 | p50 1.2 s, p95 2.8 s |
+
+The server's own invariant check found nothing after each run. The load exposed two faults, both fixed:
+
+- **One API process was too few.** It served about 300 authenticated reads per second, and in a shorter `one-account` run delivered only 59 of 300 orders in time. Compose now runs two, and `/metrics` covers both.
+- **Idle connections closed after exactly 5 seconds,** the interval between a rider's pings, so a ping could be lost to a closing connection. They now stay open for 75.
+
 Known limits: the wording check covers English status claims only, and the expected stage durations behind delay reasons are assumptions, because the brief sets no service levels.
 
 **Web apps (2026-12-25): done locally.** Added after the original plan, which had no frontend: customer, restaurant, rider, and operations pages, plus the endpoints they need (Document 06, Section 4). 447 tests pass on macOS and Linux. One order was taken from basket to delivered by hand through all four pages on the live Compose stack, with the map, ETA, and AI support updating. The pages have no automated browser tests.
@@ -1041,7 +1054,7 @@ Tomato Live v1 is ready for submission only when all of the following are true:
 ### Engineering
 - [ ] Migrations create the database from empty state.
 - [ ] Unit, integration, contract, and concurrency tests pass.
-- [ ] The simulator covers both required workloads.
+- [x] The simulator covers both required workloads.
 - [ ] Correctness invariant counts are zero in stress results.
 - [ ] Docker Compose starts the system from a clean clone.
 - [ ] Health checks, logs, metrics, and runbooks are usable.

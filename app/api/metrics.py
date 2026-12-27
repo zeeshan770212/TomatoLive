@@ -3,11 +3,21 @@ the worker processes that cause them expose no metrics of their own."""
 
 import logging
 import math
+import os
+from contextlib import suppress
 from functools import lru_cache
+from pathlib import Path
 
 import redis
 from fastapi import APIRouter, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    REGISTRY,
+    CollectorRegistry,
+    Gauge,
+    generate_latest,
+    multiprocess,
+)
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,18 +30,50 @@ from app.models import OutboxEvent
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-OUTBOX_PENDING = Gauge("outbox_pending_events", "Events not yet published")
-OUTBOX_FAILING = Gauge("outbox_failing_events", "Pending events that failed at least once")
-OUTBOX_AGE = Gauge("outbox_oldest_pending_seconds", "Age of the oldest pending event")
-QUEUE_DEPTH = Gauge("celery_queue_depth", "Messages waiting for a worker", ["queue"])
-RIDERS_ONLINE = Gauge("riders_online_current", "Riders who sent a ping recently")
+OUTBOX_PENDING = Gauge(
+    "outbox_pending_events", "Events not yet published", multiprocess_mode="mostrecent"
+)
+OUTBOX_FAILING = Gauge(
+    "outbox_failing_events",
+    "Pending events that failed at least once",
+    multiprocess_mode="mostrecent",
+)
+OUTBOX_AGE = Gauge(
+    "outbox_oldest_pending_seconds",
+    "Age of the oldest pending event",
+    multiprocess_mode="mostrecent",
+)
+QUEUE_DEPTH = Gauge(
+    "celery_queue_depth", "Messages waiting for a worker", ["queue"], multiprocess_mode="mostrecent"
+)
+RIDERS_ONLINE = Gauge(
+    "riders_online_current", "Riders who sent a ping recently", multiprocess_mode="mostrecent"
+)
 
 
 @router.get("/metrics", include_in_schema=False)
 def metrics() -> Response:
     _measure_outbox()
     _measure_redis()
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return Response(generate_latest(_registry()), media_type=CONTENT_TYPE_LATEST)
+
+
+def _registry() -> CollectorRegistry:
+    """Every API process answers for all of them: a scrape reaches only one."""
+    directory = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
+    if not directory:
+        return REGISTRY
+    for file in Path(directory).glob("gauge_live*_*.db"):
+        pid = int(file.stem.rpartition("_")[2])
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            # It crashed, and its streams went with it. Another scrape may be tidying up too.
+            with suppress(FileNotFoundError):
+                multiprocess.mark_process_dead(pid)  # type: ignore[no-untyped-call]
+    registry = CollectorRegistry()
+    multiprocess.MultiProcessCollector(registry)  # type: ignore[no-untyped-call]
+    return registry
 
 
 def _measure_outbox() -> None:

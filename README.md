@@ -5,8 +5,8 @@ customers, restaurants, riders, and operations.
 
 **Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
 idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
-itemised bills with delivery fees, GST, sizes, add-ons, and coupons, AI support, and separate accounts for customers, restaurants, riders, and staff all work. The
-simulator is not built yet. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
+itemised bills with delivery fees, GST, sizes, add-ons, and coupons, AI support, and separate accounts for customers, restaurants, riders, and staff all work.
+`scripts/simulator.py` puts the whole system under load. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
 and [Document 10](docs/10-product-plan.md).
 
 ## Run it
@@ -195,6 +195,37 @@ is saved.
   already carrying are not affected.
 - **Backlogs:** `/metrics` shows pending and failing events, queue depth, and riders online.
 
+## Simulate a busy city
+
+A script plays customers, restaurants, and moving riders through the public API, then checks that no
+order had two riders and no rider held too many. It exits with 1 if anything was wrong. After the
+steps in [Develop](#develop):
+
+```bash
+.venv/bin/python scripts/simulator.py
+.venv/bin/python scripts/simulator.py --profile stress
+```
+
+The first plays 200 orders with 100 riders, some of whom ignore offers or vanish. The second plays 300
+orders in 2 minutes with every accept sent twice. Each takes 2 to 5 minutes. It needs
+`ENABLE_EVAL_ENDPOINTS=true`, and its test accounts and orders stay in the database. `--help` lists the
+settings, including `--base-url` for a hosted copy.
+
+Measured on a laptop on 27 December 2026, with rate limits on:
+
+| | 200 orders, 100 riders | 300 orders in 2 minutes, 100 riders |
+|---|---|---|
+| Delivered | 200 | 300 |
+| Orders given to two riders | 0 | 0 |
+| Most orders one rider held | 2 of 2 | 2 of 2 |
+| Requests refused by the rate limit | 0 | 0 |
+| Ready to assigned, median and p95 | 1.1 s, 32.2 s | 1.0 s, 1.6 s |
+
+The 32 seconds is an ignored offer running out its 30 seconds before the next rider is asked.
+
+The API runs `WEB_CONCURRENCY` processes, 2 by default in Compose. Each uses up to one CPU core, about
+100 MB of memory, and up to 20 database connections; set it to the number of cores you can spare.
+
 ## Develop
 
 Needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -231,6 +262,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
 | `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `pricing`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
+| `scripts/simulator.py` | Plays a busy city through the public API and judges the result |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `web/` | The web apps: React and TypeScript, built into the image and served by the API |
 | `docs/` | Design documents; start with [docs/README.md](docs/README.md) |

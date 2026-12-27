@@ -144,7 +144,8 @@ The exact Celery application import path must match the final package structure.
 
 - API concurrency is configured independently from worker concurrency.
 - Celery worker concurrency must be load-tested against PostgreSQL connection limits and Redis capacity.
-- Do not start a large number of Uvicorn workers by default. Begin with one API process in the local/evaluation Compose topology and scale only after measuring CPU, memory, SSE connections, and database pool usage.
+- Do not start a large number of Uvicorn workers by default. Compose runs two, because one process reached its limit near 300 authenticated reads per second and fell behind in the `one-account` simulator profile (Section 16.3). `WEB_CONCURRENCY` changes the number; PostgreSQL allows 200 connections, and each API process may use 20.
+- API processes write their metrics to a shared directory (`PROMETHEUS_MULTIPROC_DIR`, created at each start), so any one of them can answer a scrape for all.
 - Any in-memory state is process-local and must not be used for cross-process correctness, idempotency, dispatch locking, or realtime fan-out.
 - SSE subscriptions must use Redis Pub/Sub or another shared event mechanism; a Python dictionary of subscribers is only a local connection registry within one API process.
 - Celery tasks must be safe under at-least-once delivery.
@@ -1026,108 +1027,54 @@ Also implement negative-path end-to-end scenarios: forged webhook, late accept, 
 
 The simulator validates the integrated dispatch and location pipeline without requiring a frontend. It must support the assignment's good-to-have scenario of 200 orders and 100 moving riders, and the evaluator's dispatch scenario of 300 orders in two minutes with 100 riders.
 
-### 16.2 Simulator capabilities
+### 16.2 What it does
 
-The script should:
+`scripts/simulator.py` uses the public API only, as an outside tester would. It creates its people
+with `/api/eval/actors`, then plays the whole lifecycle:
 
-1. Call `/api/eval/actors` to create riders, restaurants, and customers.
-2. Retain the returned JWTs in memory for the run only.
-3. Place riders around the configured `near` coordinate with deterministic offsets.
-4. Send initial and periodic rider location pings at five-second intervals.
-5. Create orders with unique idempotency keys and valid restaurant/menu item IDs.
-6. Submit payment success webhooks signed over the exact serialized raw request body.
-7. Move restaurant orders through ACCEPTED and READY.
-8. Poll rider offers or use the documented notification mechanism.
-9. Simulate rider acceptance, rejection, timeout, and movement according to selected scenario parameters.
-10. Move assigned orders through pickup and delivery where the scenario requires the full lifecycle.
-11. Capture API latency, dispatch assignment latency, offer expirations, no-candidate outcomes, queue wait, and invariant violations.
-12. Query final API/database state and produce a machine-readable and human-readable report.
+- Customers send every order twice at once with one `Idempotency-Key`. Some follow the live stream.
+- Every payment event is signed over the exact bytes sent, and delivered twice. One order in ten also
+  gets a forged one.
+- Restaurants accept each order and mark it ready.
+- Riders ping every five seconds, ask for offers every second, ride in a straight line to the
+  restaurant and the customer, and report both. They go at 250 km/h by default so that a run is short.
 
-### 16.3 Command-line interface
-
-Proposed interface:
+### 16.3 Running it
 
 ```bash
-python scripts/simulator.py \
-  --base-url http://localhost:8000 \
-  --riders 100 \
-  --restaurants 10 \
-  --customers 200 \
-  --orders 200 \
-  --duration-seconds 120 \
-  --location-interval-seconds 5 \
-  --rider-capacity 2 \
-  --scenario mixed
+python scripts/simulator.py --base-url http://localhost:8000
+python scripts/simulator.py --base-url http://localhost:8000 --profile stress --json report.json
 ```
 
-Evaluator stress scenario:
-
-```bash
-python scripts/simulator.py \
-  --base-url http://localhost:8000 \
-  --riders 100 \
-  --restaurants 10 \
-  --customers 300 \
-  --orders 300 \
-  --duration-seconds 120 \
-  --location-interval-seconds 5 \
-  --rider-capacity 2 \
-  --scenario dispatch-stress
-```
-
-The simulator must not assume the assignment will finish every delivery within two minutes. The dispatch-stress scenario measures dispatch offer/assignment correctness and latency; a separate full-lifecycle scenario can use longer duration.
-
-### 16.4 Scenario profiles
-
-| Scenario | Behaviour | What it tests |
+| Profile | Shape | What it tests |
 |---|---|---|
-| `happy-path` | Riders online, orders paid, accept promptly | Basic end-to-end flow |
-| `dispatch-stress` | Burst of READY orders and concurrent rider acceptance | 300 orders / 100 riders concurrency behaviour |
-| `mixed` | Some riders accept, reject, time out, and go offline | Reassignment and recovery |
-| `slow-riders` | Riders respond after 5–20 seconds and ignore offers they cannot take | Offers spread across riders instead of piling up |
-| `capacity-pressure` | Rider capacity is intentionally small | Capacity invariant |
-| `no-riders` | No fresh eligible rider locations | No-candidate retry and observability |
-| `payment-replay` | Duplicate and invalid webhook attempts | Signature and idempotency protection |
+| `mixed` (default) | 200 orders, 100 riders. Riders let 1 offer in 10 expire, and 5 riders vanish halfway | Reassignment and recovery |
+| `stress` | 300 orders in 2 minutes, 100 riders, every accept sent twice at once | The evaluators' dispatch load |
+| `one-account` | As `stress`, through one customer and one restaurant, with every order read once a second | Rate limits against a concentrated harness |
 
-### 16.5 Simulator safety
+`--help` lists every setting, such as `--riders`, `--capacity`, `--ignore`, `--speed`, and `--seed`. The
+seed fixes positions and decisions; timing still varies with the machine.
 
-- Require an explicit base URL; default to localhost.
-- Refuse to run against a production environment unless an explicit override is supplied, and do not provide such an override by default.
-- Never print JWTs or webhook secrets.
-- Use a maximum configured actor/order count.
-- Use deterministic random seed support for reproducibility.
-- Provide a dry-run mode that prints the planned workload without submitting it.
-- Ensure the simulator shuts down location loops and open connections on Ctrl+C.
-- Do not create real charges; use only the mock signed webhook contract.
+### 16.4 The verdict
 
-### 16.6 Simulator report
+The script exits with 1, and says why, if any of these happened:
 
-The report should include:
+- an order was assigned to two riders, or names a rider who did not win it;
+- a rider held more orders than their capacity;
+- an order was lost, or not delivered within `--seconds` plus `--grace`;
+- one idempotency key made two orders, a forged payment was accepted, or a repeated one was not
+  recognised;
+- a tracking stream lacked a snapshot, status, location, or ETA;
+- the rate limit refused a request, or the server answered with a 5xx.
 
-```text
-Run ID
-Application commit SHA
-Environment/base URL
-Start/end time
-Number of actors created
-Orders requested / created / paid / READY
-Offers created / accepted / rejected / expired
-Assignments committed
-Orders with no candidate
-Dispatch latency p50 / p95 / p99
-Offer acceptance latency p50 / p95 / p99
-API error rate
-Queue wait p50 / p95 / p99
-Location pings sent / accepted / rejected
-SSE connections opened / closed (where included)
-Double assignment violations
-Rider capacity violations
-Duplicate payment side-effect violations
-Unexpected terminal/stuck orders
-Overall pass/fail
-```
+The report has counts and p50, p95, p99, and maximum times, all measured from the client. Offers are
+seen by asking once a second, so "ready to first offer" includes up to a second of waiting to ask.
 
-Latency percentiles should be calculated from recorded samples, not guessed from averages. Report the exact test conditions and avoid claiming a throughput result from an unrepeatable single run.
+### 16.5 Safety
+
+- It works only where `ENABLE_EVAL_ENDPOINTS=true`, which production refuses.
+- It leaves its accounts and orders behind, so use a separate database if yours matters.
+- Tokens stay in memory. Tokens and secrets are never printed. No real money is involved.
 
 ## 17. Load and performance test plan
 
@@ -1487,7 +1434,7 @@ Do not claim that the local Compose topology provides high availability, automat
 - [ ] Required webhook secret is set exactly for evaluation.
 - [ ] Exact API contract tests pass.
 - [ ] Concurrency tests pass against PostgreSQL.
-- [ ] 200-order / 100-rider simulator completes and reports invariants.
+- [x] 200-order / 100-rider simulator completes and reports invariants.
 - [ ] 300-order / 100-rider dispatch stress scenario is run and reported.
 - [ ] No double assignments or rider capacity violations are observed.
 - [ ] No unexpected pending outbox backlog remains after the run.
@@ -1544,7 +1491,7 @@ The deployment/operations design is considered implemented when:
 - [ ] PostgreSQL-specific concurrency behaviour is tested on PostgreSQL.
 - [ ] Exact required test-hook shapes are asserted.
 - [ ] End-to-end order-to-delivery flow passes.
-- [ ] Simulator supports both required workload profiles.
+- [x] Simulator supports both required workload profiles.
 - [ ] All business invariants are checked from persisted state after load tests.
 
 ### Operations

@@ -23,4 +23,7 @@ USER appuser
 
 EXPOSE 8000
 # Open tracking streams never finish by themselves, so shutdown must not wait for them.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-graceful-shutdown", "5"]
+# Riders ping every 5 seconds. Uvicorn would close an idle connection after exactly 5, and lose the
+# ping that crosses with it.
+# WEB_CONCURRENCY sets the number of processes. They share their metrics through a new directory.
+CMD ["sh", "-c", "export PROMETHEUS_MULTIPROC_DIR=$(mktemp -d) && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log --timeout-graceful-shutdown 5 --timeout-keep-alive 75"]

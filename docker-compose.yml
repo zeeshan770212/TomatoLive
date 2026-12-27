@@ -20,6 +20,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
       POSTGRES_DB: tomato_live
       POSTGRES_USER: tomato
@@ -56,6 +57,8 @@ services:
     <<: *app
     environment:
       SERVICE_NAME: api
+      # One process uses one CPU core. Each may open 20 database connections.
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
     ports: ["${APP_PORT:-8000}:8000"]
