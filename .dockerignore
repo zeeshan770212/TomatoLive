@@ -12,3 +12,5 @@ tests
 .DS_Store
 web/node_modules
 web/dist
+deploy
+backups

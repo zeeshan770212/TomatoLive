@@ -1,0 +1,12 @@
+# HTTPS for the one public address. Caddy gets and renews the certificate by itself.
+{$SITE_ADDRESS} {
+	# Metrics are for the server's own use.
+	respond /metrics 404
+	encode gzip
+	reverse_proxy api:8000 {
+		transport http {
+			# Shorter than the API's own 75 seconds, so a request never meets a closing connection.
+			keepalive 60s
+		}
+	}
+}

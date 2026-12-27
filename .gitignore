@@ -13,3 +13,4 @@ celerybeat-schedule*
 .DS_Store
 web/node_modules
 web/dist
+backups/

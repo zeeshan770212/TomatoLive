@@ -25,8 +25,10 @@ def count_request(role: str, email: str) -> None:
     guard("codes-day", f"{role}:{email}", 20, DAY)
 
 
-def issue(purpose: str, role: str, email: str, details: dict[str, Any]) -> tuple[uuid.UUID, str]:
-    request_id, code = uuid.uuid4(), f"{secrets.randbelow(1_000_000):06}"
+def issue(
+    purpose: str, role: str, email: str, details: dict[str, Any], code: str | None = None
+) -> tuple[uuid.UUID, str]:
+    request_id, code = uuid.uuid4(), code or f"{secrets.randbelow(1_000_000):06}"
     with transaction() as session:
         session.add(
             AuthCode(

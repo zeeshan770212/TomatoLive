@@ -283,6 +283,7 @@ The following are the initial configuration contract. Values are defaults for lo
 | `RAZORPAY_WEBHOOK_SECRET` | empty | Yes | Checks Razorpay's events; without it the worker asks Razorpay instead |
 | `RAZORPAY_API_URL` | `https://api.razorpay.com/v1` | No | Changed only to test against a stand-in |
 | `ENABLE_EVAL_ENDPOINTS` | `false` normally; `true` in evaluator deployment | Yes | Enables the exact `/api/eval/actors` hook |
+| `ENABLE_TEST_LOGINS` | `false` | No | The public logins listed in the README; refused in production |
 | `EVAL_MAX_RIDERS` | `500` | No | Safe actor creation limit; must include 100-rider test |
 | `EVAL_MAX_RESTAURANTS` | `100` | No | Evaluation fixture safety limit |
 | `EVAL_MAX_CUSTOMERS` | `1000` | No | Evaluation fixture safety limit |

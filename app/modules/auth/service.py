@@ -11,7 +11,7 @@ from app.errors import BadRequestError, ForbiddenError, UnauthorizedError
 from app.infrastructure.database import transaction
 from app.infrastructure.limits import forgive, guard
 from app.models import Restaurant, Rider, User
-from app.modules.auth import codes, sessions, two_step
+from app.modules.auth import codes, sessions, test_logins, two_step
 from app.modules.auth.dependencies import Principal
 from app.modules.auth.google import Person, SignInProblem
 from app.modules.auth.schemas import (
@@ -48,7 +48,10 @@ def _find(session: Session, email: str, role: str) -> User | None:
 # --- Customers: a code each time, no password
 
 
-def send_customer_code(email: str) -> tuple[uuid.UUID, Email]:
+def send_customer_code(email: str) -> tuple[uuid.UUID, Email | None]:
+    if test_logins.is_customer(email):
+        code = test_logins.CUSTOMER_CODE
+        return codes.issue("SIGN_IN", "CUSTOMER", email, {}, code)[0], None
     codes.count_request("CUSTOMER", email)
     request_id, code = codes.issue("SIGN_IN", "CUSTOMER", email, {})
     body = f"Your Tomato Live code is {code}. It works for 10 minutes.\n\n{IGNORE}"

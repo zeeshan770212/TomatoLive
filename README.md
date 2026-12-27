@@ -3,12 +3,46 @@
 Food delivery for one city: orders, payments, rider dispatch, and live tracking, with web apps for
 customers, restaurants, riders, and operations.
 
-**Status:** An order can go from placed to delivered while the customer watches: accounts, menus,
-idempotent orders, signed payment webhooks, rider locations, dispatch, live tracking with an ETA,
-itemised bills with delivery fees, GST, sizes, add-ons, and coupons, AI support, and separate accounts for customers, restaurants, riders, and staff all work.
-An order that waits too long for payment, the restaurant, the food, or a rider is cancelled by itself.
-`scripts/simulator.py` puts the whole system under load. The plans are in [Document 09](docs/09-implementation-plan-and-backlog.md)
-and [Document 10](docs/10-product-plan.md).
+How it works, with diagrams and trade-offs, is in [ARCHITECTURE.md](ARCHITECTURE.md). The settings are
+in [.env.example](.env.example).
+
+## Feature status
+
+| | Requirement | Status |
+|---|---|---|
+| M1 | Accounts and roles, validation, one error format | Done |
+| M2 | Order states and idempotent creation | Done |
+| M3 | Rider locations, offline after 60 seconds | Done |
+| M4 | Dispatch with 30-second offers, safe in parallel | Done |
+| M5 | Live tracking with an ETA | Done, over SSE; the ETA ignores traffic |
+| M6 | Signed, idempotent payment webhook | Done |
+| M7 | AI support and delay reasons | Done; answers without AI when it is off or out of quota |
+| G1 | Tests of dispatch races | Done |
+| G2 | Simulator with 200 orders and 100 riders | Done |
+| Bonus | Rate limiting | Done |
+| Bonus | Two orders on one route for one rider | Not built: a rider can carry two orders, but routes are not matched |
+| Bonus | Surge-aware assignment | Not built |
+
+Beyond the brief: web apps for all four roles, menus with sizes and add-ons, fees, GST, coupons,
+Razorpay in test mode with refunds, Google sign-in, turn-by-turn directions, and automatic
+cancellation of orders that wait too long. Not built: payouts, ratings, notifications, and automated
+tests of the screens.
+
+## Test logins
+
+They work on the hosted copy, and anywhere with `ENABLE_TEST_LOGINS=true` after running
+`docker compose exec api python -m app.modules.auth.test_logins`:
+
+| Who | Page | Email | Then |
+|---|---|---|---|
+| Customer | `/login` | `customer@tomato.test` | Code `246810` |
+| Restaurant | `/restaurant` | `restaurant@tomato.test` | Password `tomato-test-2026` |
+| Rider | `/rider` | `rider@tomato.test` | Password `tomato-test-2026` |
+
+Deliver to somewhere near Himayat Nagar, Hyderabad, where the test restaurant is. The rider's page uses
+your browser's real location, and offers go only to riders within 8 km of the restaurant, so from
+elsewhere set a location in the browser's developer tools (17.4005, 78.4867). `/api/eval/actors` makes
+riders anywhere. There is no public staff login, because staff can see customers' details.
 
 ## Run it
 
@@ -281,6 +315,21 @@ The 32 seconds is an ignored offer running out its 30 seconds before the next ri
 The API runs `WEB_CONCURRENCY` processes, 2 by default in Compose. Each uses up to one CPU core, about
 100 MB of memory, and up to 20 database connections; set it to the number of cores you can spare.
 
+## Host it
+
+For one Ubuntu 24.04 server with ports 80 and 443 open and a name pointing to it:
+
+```bash
+git clone https://github.com/zeeshan770212/TomatoLive.git && cd TomatoLive
+sudo deploy/setup.sh your-name.duckdns.org
+```
+
+It installs Docker, asks for a Gmail account to send codes from and a Gemini key, makes the other
+secrets, and starts everything behind HTTPS with the evaluation hooks and test logins on. Run it again
+after `git pull` to update. The database is saved to `backups/` every night, on the same server, so
+copy it elsewhere if it matters. With the hooks on, anyone can create test accounts and sign payment
+events: turn off `ENABLE_EVAL_ENDPOINTS` and `ENABLE_TEST_LOGINS` before real customers order.
+
 ## Develop
 
 Needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -307,6 +356,21 @@ uv pip compile --universal --python-version 3.12 pyproject.toml -o requirements.
 uv pip compile --universal --python-version 3.12 --extra dev -c requirements.lock pyproject.toml -o requirements-dev.lock
 ```
 
+## AI usage log
+
+An AI coding assistant, Claude Code, was used throughout, and wrote most of the code, tests, and
+documents in this repository under the owner's direction.
+
+| Work | The owner | The assistant |
+|---|---|---|
+| Design | Brought the first design documents, and chose the order of work | Reviewed them against the brief, found gaps, and corrected them |
+| Backend (M1 to M7) | Asked for each phase and approved each push | Wrote the code, migrations, and tests |
+| Product | Asked for separate accounts per role, a real storefront, payments, real addresses, and rider directions | Proposed how, and built it |
+| Testing | | Wrote and ran the tests, load runs, browser checks, and planted bugs to test the tests |
+| Hosting | Chose the provider, and holds every account and key | Wrote the setup scripts |
+
+The app itself uses Google Gemini to answer support questions; see [Ask about an order](#ask-about-an-order).
+
 ## Layout
 
 | Path | Contents |
@@ -317,6 +381,7 @@ uv pip compile --universal --python-version 3.12 --extra dev -c requirements.loc
 | `app/infrastructure/` | Transactions, ordered row locks, outbox, Redis client and key names |
 | `app/modules/` | One package per area: `auth`, `customers`, `onboarding`, `staff`, `catalog`, `pricing`, `orders`, `payments`, `locations`, `dispatch`, `tracking`, `support`, `operations`, `evaluation` |
 | `app/workers/` | Celery app, tasks, and the outbox publisher |
+| `deploy/` | Setup, HTTPS, and backups for a public server |
 | `scripts/simulator.py` | Plays a busy city through the public API and judges the result |
 | `migrations/` | Alembic migrations, the only thing that creates tables |
 | `web/` | The web apps: React and TypeScript, built into the image and served by the API |

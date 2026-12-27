@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     razorpay_api_url: str = Field("https://api.razorpay.com/v1", pattern=r"^https?://\S+[^/\s]$")
 
     enable_eval_endpoints: bool = False
+    enable_test_logins: bool = False
     eval_max_riders: int = Field(500, ge=1)
     eval_max_restaurants: int = Field(100, ge=1)
     eval_max_customers: int = Field(1000, ge=1)
@@ -145,6 +146,8 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET_KEY must be a unique value of at least 32 characters")
         if self.app_env == "production" and self.enable_eval_endpoints:
             raise ValueError("ENABLE_EVAL_ENDPOINTS must be false in production")
+        if self.app_env == "production" and self.enable_test_logins:
+            raise ValueError("ENABLE_TEST_LOGINS must be false in production")
         if self.app_env == "production" and self.data_encryption_key is None:
             raise ValueError("DATA_ENCRYPTION_KEY is required in production")
         if self.app_env == "production" and not (

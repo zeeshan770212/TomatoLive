@@ -39,6 +39,7 @@ def test_validation_errors_do_not_leak_secrets() -> None:
         {"razorpay_key_id": "rzp_test_1"},
         {"razorpay_key_id": "rzp_live_1", "razorpay_key_secret": "x"},
         {"app_env": "production", "jwt_secret_key": STRONG, "enable_eval_endpoints": True},
+        {"app_env": "production", "jwt_secret_key": STRONG, "enable_test_logins": True},
     ],
 )
 def test_unsafe_combinations_are_rejected(bad: dict[str, object]) -> None:

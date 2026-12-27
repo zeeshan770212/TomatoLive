@@ -1,0 +1,26 @@
+# For a public server, on top of docker-compose.yml. deploy/setup.sh uses both.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set by deploy/setup.sh}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    # Only Caddy can reach the API, so its word on who is calling can be trusted.
+    ports: !override ["127.0.0.1:${APP_PORT:-8000}:8000"]
+    environment:
+      FORWARDED_ALLOW_IPS: "*"
+
+  # Real email goes out here, so the local inbox stays off.
+  mailpit:
+    profiles: ["local"]
+
+volumes:
+  caddy_data:
