@@ -3,6 +3,9 @@
 Food delivery for one city: orders, payments, rider dispatch, and live tracking, with web apps for
 customers, restaurants, riders, and operations.
 
+**Live:** <https://tomatolive-hyd.duckdns.org>, with the API's documentation at
+[/docs](https://tomatolive-hyd.duckdns.org/docs) and [logins to try it with](#test-logins).
+
 How it works, with diagrams and trade-offs, is in [ARCHITECTURE.md](ARCHITECTURE.md). The settings are
 in [.env.example](.env.example).
 

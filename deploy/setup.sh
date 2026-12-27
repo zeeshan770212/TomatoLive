@@ -59,8 +59,10 @@ PY
   put COMPOSE_FILE docker-compose.yml:docker-compose.server.yml
   mv .env.new .env
 fi
-sed -i '/^SITE_ADDRESS=/d; /^PUBLIC_URL=/d' .env
-printf 'SITE_ADDRESS=%s\nPUBLIC_URL=https://%s\n' "$SITE" "$SITE" >> .env
+# API processes: all but two cores, and no more than the database has connections for.
+api=$(($(nproc) - 2)); api=$((api < 2 ? 2 : api > 6 ? 6 : api))
+sed -i '/^SITE_ADDRESS=/d; /^PUBLIC_URL=/d; /^WEB_CONCURRENCY=/d' .env
+printf 'SITE_ADDRESS=%s\nPUBLIC_URL=https://%s\nWEB_CONCURRENCY=%s\n' "$SITE" "$SITE" "$api" >> .env
 
 docker compose up -d --build --wait --remove-orphans
 docker compose exec -T api python -m app.modules.auth.test_logins
