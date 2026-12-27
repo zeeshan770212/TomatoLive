@@ -2,7 +2,7 @@
 
 **Document ID:** TOMATO-OPS-007  
 **Version:** 1.2  
-**Status:** Design baseline  
+**Status:** Implemented; where they differ, the code decides  
 **Date:** 2026-12-21  
 **Related documents:**
 

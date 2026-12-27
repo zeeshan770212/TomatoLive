@@ -1,4 +1,4 @@
-"""Row locks in the canonical order (Document 08, Section 5.2).
+"""Row locks in the canonical order (Document 04, Section 16.2).
 
 Every transaction taking locks in the same order cannot deadlock on them. RowLocks raises
 as soon as code asks for a lock out of order, so a mistake fails in the first test that

@@ -1,6 +1,6 @@
 """Redis data-plane client and the only definitions of its key and channel names.
 
-Names are fixed by Document 08, Section 5.1. Celery uses its own database.
+Rider and tracking names are fixed by Document 05. Celery uses its own database.
 """
 
 from functools import lru_cache

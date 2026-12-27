@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | TML-DATA-002 |
 | Version | 1.2 |
-| Status | Draft for review |
+| Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | PostgreSQL logical and physical data design for the Tomato Live backend |
 | Related documents | `01-system-architecture.md`, `03-order-and-payment-lifecycle.md`, `04-dispatch-engine-and-concurrency.md`, `05-location-and-tracking.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md` |
@@ -1149,7 +1149,7 @@ Run concurrent transactions against a real PostgreSQL instance:
 
 ---
 
-## 20. Design decisions and open questions
+## 20. Design decisions
 
 The following decisions are adopted for version 1.0:
 
@@ -1167,20 +1167,6 @@ The following decisions are adopted for version 1.0:
 | Payment model | Multiple attempts, at most one successful outcome per order | Supports failures while preventing duplicate success |
 | Events | Append-only order events and transactional outbox | Auditability and reliable asynchronous work |
 | Status types | `VARCHAR` + `CHECK` | Easier controlled evolution through migrations |
-
-### 20.1 Items to finalize in related documents
-
-1. Exact cancellation authority and refund policy.
-2. Whether dispatch search radius expands after each failed attempt and the maximum radius.
-3. How orders are handled when all nearby riders have been tried.
-4. Whether riders can explicitly pause availability while remaining online.
-5. Exact webhook duplicate acknowledgement and invalid-event response codes.
-6. Whether the mock payment provider exposes more than the required `payment.succeeded` event.
-7. Data retention durations for payment events, audit history, and personal data.
-
-These are policy/API decisions; they do not prevent us from implementing the core schema.
-
----
 
 ## 21. Implementation checklist
 

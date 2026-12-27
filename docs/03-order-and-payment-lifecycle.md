@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | TML-LIFE-003 |
 | Version | 1.2 |
-| Status | Draft for review |
+| Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | Order lifecycle, payment lifecycle, state transitions, cancellation, webhook processing, and related transactional behaviour |
 | Related documents | `01-system-architecture.md`, `02-database-design.md`, `04-dispatch-engine-and-concurrency.md`, `05-location-and-tracking.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md` |
@@ -1001,7 +1001,7 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 - Store a hash of the raw webhook body for audit/deduplication, not the full body unless a justified retention requirement exists.
 - Redact sensitive fields from logs and error responses.
 
-## 18. Decisions, assumptions, and open questions
+## 18. Decisions
 
 ### 18.1 Decisions adopted in v1
 
@@ -1021,17 +1021,6 @@ Metric labels must remain low-cardinality. Do not use order IDs, user IDs, event
 | Late payment success after cancellation | Record captured payment; keep order cancelled; refund it |
 | Refund scope | Full refunds of cancelled orders, by the worker; not marked refunded without confirmation |
 | Payment initiation | Initial payment attempt created with order; Razorpay in test mode if its keys are set, otherwise a mock provider |
-
-### 18.2 Items requiring confirmation before final API freeze
-
-1. Resolved: `data.amount` uses the same unit as the API's `total` (Section 9.3).
-2. Confirm whether webhook timestamps should use a 300-second tolerance or a different evaluator tolerance. Keep it configurable.
-3. Confirm whether the evaluator sends only `payment.succeeded` or may also send failure/refund events.
-4. Resolved: a restaurant may decline a `PLACED` order, paid or not (Section 8.1).
-5. Resolved: refunds are carried out (Section 9.11).
-6. Finalize whether same-state status requests return `200` with current representation or `409`; the recommended behaviour is idempotent `200` with no duplicate side effects.
-
-Until confirmed, the v1 decisions in Section 18.1 apply. The core data and state ownership model does not depend on them.
 
 ## 19. Implementation checklist
 

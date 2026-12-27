@@ -1,7 +1,6 @@
-# 11. Accounts and Roles: Implementation Plan
+# 11. Accounts and Roles
 
-This is the detailed plan for Phase 1 of [Document 10](10-product-plan.md): four kinds of user, each
-with its own way in, its own steps before it can work, and its own functions. The assignment's
+Four kinds of user, each with its own way in, its own steps before it can work, and its own functions. The assignment's
 endpoints and test hooks do not change.
 
 ## 1. Four separate front doors

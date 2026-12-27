@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | TML-DISP-004 |
 | Version | 1.2 |
-| Status | Draft for review |
+| Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | Asynchronous rider discovery, sequential offers, offer expiry, assignment, rider capacity, concurrency control, retry and recovery |
 | Related documents | `01-system-architecture.md`, `02-database-design.md`, `03-order-and-payment-lifecycle.md`, `05-location-and-tracking.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md` |

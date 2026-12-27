@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | TML-LOC-005 |
 | Version | 1.2 |
-| Status | Draft for review |
+| Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | Rider GPS ingestion, Redis GEO indexing, location freshness, offline detection, SSE tracking, realtime event distribution, ETA calculation, privacy and scaling |
 | Related documents | `01-system-architecture.md`, `02-database-design.md`, `03-order-and-payment-lifecycle.md`, `04-dispatch-engine-and-concurrency.md`, `06-api-contracts.md`, `07-deployment-testing-and-operations.md` |

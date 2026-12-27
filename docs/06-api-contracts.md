@@ -4,7 +4,7 @@
 |---|---|
 | Document ID | TML-API-006 |
 | Version | 1.2 |
-| Status | Draft for implementation |
+| Status | Implemented; where they differ, the code decides |
 | Date | 21 December 2026 |
 | Scope | HTTP API, SSE contract, authentication, validation, response and error schemas |
 | Related documents | `01-system-architecture.md`, `02-database-design.md`, `03-order-and-payment-lifecycle.md`, `04-dispatch-engine-and-concurrency.md`, `05-location-and-tracking.md`, `07-deployment-testing-and-operations.md` |
