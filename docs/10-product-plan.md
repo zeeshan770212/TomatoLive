@@ -51,7 +51,7 @@ rider locations in Redis, live tracking with ETA, signed webhooks, grounded AI s
 | Discover | Restaurants that deliver to me, search by dish or restaurant, filters (veg, cuisine, rating, time), open or closed, photos | Recommendations, collections |
 | Order | Menu categories, sizes and add-ons, veg marks, cart kept across devices, itemised bill, coupons, tip, delivery instructions, reorder | Scheduled and group orders |
 | Pay | UPI and card through a gateway, retry a failed payment, cash on delivery, refund status, invoice | Wallet, membership |
-| Track | Live map, rider name and masked contact, delivery code, push notifications | Chat with the rider |
+| Track | Live map, rider name, chat and calls (built with real numbers; masked ones cost money), delivery code (built), push notifications | |
 | After | Rate food and rider, report a missing or wrong item with a photo, AI help that hands over to a person | Loyalty points |
 
 ### Restaurant

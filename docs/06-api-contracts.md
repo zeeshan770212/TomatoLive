@@ -583,8 +583,8 @@ Do not allow clients to set internal payment, dispatch-session, assignment, or r
 |---|---|---|
 | `PLACED → ACCEPTED` | Associated restaurant | Payment state must be `SUCCEEDED` |
 | `ACCEPTED → READY` | Associated restaurant | Restaurant owns the order |
-| `READY → PICKED_UP` | Assigned rider | Rider has active assignment; assignment is valid |
-| `PICKED_UP → DELIVERED` | Assigned rider | Rider has active assignment and order is picked up |
+| `READY → PICKED_UP` | Assigned rider; the restaurant through 9.7 if the order uses codes | Rider has active assignment; assignment is valid |
+| `PICKED_UP → DELIVERED` | Assigned rider | Rider has active assignment and order is picked up; the customer's `code` if the order uses codes |
 | Eligible pre-pickup state → `CANCELLED` | Customer / associated restaurant / admin according to Document 03 | Cancellation policy and assignment/offer cleanup enforced |
 
 The order service must check the current state and the actor-specific authorization inside the transaction. Do not trust a state value read earlier by the HTTP dependency.
@@ -615,9 +615,23 @@ A repeated request that asks for the already-current status should be handled co
 | Illegal transition | 409 | `INVALID_STATE_TRANSITION` |
 | Rider is not the assigned rider | 403 | `FORBIDDEN` |
 | Admin override with no assigned rider | 409 | `RIDER_UNAVAILABLE` |
+| The order uses codes and none was sent | 409 | `CODE_REQUIRED` |
+| Wrong code; `details.tries_left` says how many remain | 409 | `WRONG_CODE` |
+| Too many wrong codes, for 5 minutes | 409 | `CODE_LOCKED` |
 | Dependency unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |
 
 `403` means this role can never make the change, or the order is not the caller's. `409 INVALID_STATE_TRANSITION` means the change is illegal from the current status, including a customer cancelling after acceptance.
+
+### 9.7 Hand over the food
+
+`POST /api/orders/{order_id}/handover` with `{"code": "4821"}`, for the order's restaurant. It moves the order to `PICKED_UP` and returns it. Repeating it is harmless. An order that is not `READY` with a rider, or that has no codes, gets `409 INVALID_STATE_TRANSITION`.
+
+### 9.8 Messages
+
+For the order's customer and its current rider; everyone else gets `403`.
+
+- `GET /api/orders/{order_id}/messages` returns `open`, the other person's `contact` (`name`, `phone`) while open, and the latest 200 `messages`, oldest first.
+- `POST` with `{"text": "I'm at the gate"}` (1 to 500 characters) returns `201`. It is `409 CHAT_CLOSED` when no rider has the order, and limited to 20 a minute.
 
 ---
 
@@ -664,7 +678,7 @@ The following are mandatory and must always be present in an order response:
 | `status` | Current order state |
 | `total` | Order total in major currency units |
 
-Other fields are additive. Do not expose the customer's full delivery address to a restaurant or rider unless required for that actor's delivery workflow; apply field-level authorization where necessary.
+Other fields are additive. `uses_codes` says whether handovers need codes; `pickup_code` is only ever sent to the assigned rider and `delivery_code` only to the customer (Document 03, Section 7.4). Do not expose the customer's full delivery address to a restaurant or rider unless required for that actor's delivery workflow; apply field-level authorization where necessary.
 
 ### 10.4 Errors
 

@@ -138,6 +138,7 @@ erDiagram
 | `dispatch_offers` | Individual rider offers and their outcomes | Dispatch |
 | `rider_assignments` | Current and historical rider-to-order assignments | Dispatch / Riders |
 | `order_events` | Append-only order lifecycle audit history | Orders |
+| `order_messages` | Messages between a customer and the rider bringing the order | Orders |
 | `outbox_events` | Durable publication intent for asynchronous events | Infrastructure |
 | `delay_assessments` | Evidence-backed operational delay classification | Support / Operations |
 
@@ -539,6 +540,12 @@ The authoritative relationship between an order and a rider. Assignment history 
 - Index `(order_id, assigned_at DESC)` for order assignment history.
 
 A rider can have multiple active assignments, but the total must not exceed the rider's capacity. `ASSIGNED` and `PICKED_UP` count as active. `COMPLETED` and `CANCELLED` do not.
+
+### 6.12a `order_messages` and handover codes
+
+`orders.pickup_code` and `orders.delivery_code` are both set or both null (Document 03, Section 7.4). `code_failures` and `code_locked_until` count wrong codes. They are stored in plain text because the apps must show them, and they are useless once the order is over.
+
+`order_messages` has an increasing `id`, `order_id`, `sender_user_id`, `sender_role` (`CUSTOMER` or `RIDER`), a `body` of up to 500 characters, and `sent_at`, with an index on `(order_id, id)`.
 
 ### 6.13 `order_events`
 

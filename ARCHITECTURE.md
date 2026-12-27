@@ -61,6 +61,7 @@ erDiagram
   orders ||--|{ order_items : contains
   orders ||--o{ payments : "paid by"
   orders ||--o{ order_events : history
+  orders ||--o{ order_messages : "customer and rider"
   orders ||--o| dispatch_sessions : "search for a rider"
   dispatch_sessions ||--o{ dispatch_offers : makes
   riders ||--o{ dispatch_offers : receives

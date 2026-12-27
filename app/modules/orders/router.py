@@ -15,6 +15,7 @@ from app.modules.orders import creation, listing, transitions
 from app.modules.orders.access import check_access, order_not_found
 from app.modules.orders.schemas import (
     CreateOrderRequest,
+    HandoverRequest,
     OrderResponse,
     OrdersResponse,
     QuoteResponse,
@@ -111,10 +112,25 @@ def update_status(
     """`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`.
 
     The restaurant accepts (after payment) and marks ready; the assigned rider picks up and
-    delivers. Customers may cancel while `PLACED`; restaurants while `PLACED`, `ACCEPTED`,
-    or `READY`. Orders that wait too long are cancelled by the system.
+    delivers. If the order `uses_codes`, the restaurant confirms the pickup instead
+    (`/handover`), and delivering needs the customer's `code`. Customers may cancel while
+    `PLACED`; restaurants while `PLACED`, `ACCEPTED`, or `READY`.
+    Orders that wait too long are cancelled by the system.
     Repeating the current status returns the order unchanged.
     """
     return transitions.change_status(
-        user, order_id, body.status, body.reason, body.preparation_minutes
+        user, order_id, body.status, body.reason, body.preparation_minutes, body.code
     )
+
+
+@router.post(
+    "/{order_id}/handover",
+    summary="Hand the food to the rider",
+    responses=errors(401, 403, 404, 409),
+)
+def hand_over(order_id: uuid.UUID, body: HandoverRequest, user: CurrentUser) -> OrderResponse:
+    """The restaurant types in the code its rider shows, which moves the order to `PICKED_UP`.
+
+    Refused with `409` as `WRONG_CODE`, or `CODE_LOCKED` for 5 minutes after 5 wrong codes.
+    """
+    return transitions.hand_over(user, order_id, body.code)

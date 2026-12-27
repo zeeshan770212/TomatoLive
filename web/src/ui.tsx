@@ -57,6 +57,8 @@ const ICONS = {
   camera: "M4 8h3.500L9 5.500h6L16.5 8H20v11H4V8Zm8 8.500a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",
   tag: "M4 4h8l8 8-8 8-8-8V4Zm4.500 4.500h.01",
   close: "m6 6 12 12M18 6 6 18",
+  phone: "M6.500 4h3l1.500 4-2 1.500a11 11 0 0 0 5.500 5.500l1.500-2 4 1.500v3a2 2 0 0 1-2 2A15.500 15.500 0 0 1 4.500 6a2 2 0 0 1 2-2Z",
+  chat: "M4 5h16v11H10l-4 4v-4H4V5Zm4 4h8M8 12h5",
 };
 export type IconName = keyof typeof ICONS;
 
@@ -335,4 +337,16 @@ export function useTitle(title: string) {
 export function since(iso: string, now: number) {
   const seconds = Math.max(0, Math.floor((now - Date.parse(iso)) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** Four digits that the other person reads out. */
+export function CodeForm({ label, submit, run }: { label: string; submit: string; run: (code: string) => Promise<void> }) {
+  return (
+    <Form className="code-form" submit={submit} run={({ code }) => run(code ?? "")}>
+      <label>
+        {label}
+        <input name="code" inputMode="numeric" autoComplete="off" pattern="[0-9]{4}" maxLength={4} title="4 digits" required />
+      </label>
+    </Form>
+  );
 }

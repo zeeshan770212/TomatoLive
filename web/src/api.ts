@@ -89,6 +89,11 @@ export type Order = Bill & {
   }[];
   delivery_address: ({ address: string | null } & Point) | null;
   customer_note: string | null;
+  uses_codes: boolean;
+  /** Only for the rider, until pickup. */
+  pickup_code: string | null;
+  /** Only for the customer, while the food is on its way. */
+  delivery_code: string | null;
   cancellation_reason: string | null;
   cancelled_by: "CUSTOMER" | "RESTAURANT" | "ADMIN" | "SYSTEM" | null;
   created_at: string;

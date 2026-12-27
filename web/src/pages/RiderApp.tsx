@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router";
 import { api, type Dashboard, type Me, type Order, type Point, usePages, usePoll } from "../api";
+import { Contact } from "../Contact";
 import { type Line, LiveMap, type Pin } from "../LiveMap";
 import { type Turn, useRoute, type Way } from "../route";
-import { Action, dayAndTime, dishText, Icon, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
+import { Action, CodeForm, dayAndTime, dishText, Icon, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
@@ -180,9 +181,9 @@ function Ride({ id }: { id: string }) {
     [id, reload],
   );
   const advance = useCallback(
-    async (order: Order) => {
+    async (order: Order, code?: string) => {
       const status = order.status === "READY" ? "PICKED_UP" : "DELIVERED";
-      await api("RIDER", `/orders/${order.id}/status`, { body: { status } });
+      await api("RIDER", `/orders/${order.id}/status`, { body: { status, code } });
       await reload();
     },
     [reload],
@@ -273,6 +274,12 @@ function Ride({ id }: { id: string }) {
           const pickup = o.status === "READY";
           const to: Point | null = pickup ? o.restaurant : o.delivery_address;
           const next = stop?.order.id === o.id;
+          // "Delivered" appears where "Picked up" was, so a double tap must not finish the order.
+          const far = !pickup && here && to && metres(here, to) > 200;
+          const finish = async (code?: string) => {
+            if (far && !confirm(`You are ${km(metres(here, to))} away. Mark it delivered?`)) return;
+            await advance(o, code);
+          };
           const left = here && to ? ((next && way.metres) || metres(here, to)) : null;
           return (
             <article key={o.id} className={`job${next ? " next" : ""}`}>
@@ -291,14 +298,25 @@ function Ride({ id }: { id: string }) {
                   Open in Google Maps
                 </a>
               )}
-              <Action
-                run={async () => {
-                  // "Delivered" appears where "Picked up" was, so a double tap must not finish the order.
-                  const far = !pickup && here && to && metres(here, to) > 200;
-                  if (far && !confirm(`You are ${km(metres(here, to))} away. Mark it delivered?`)) return;
-                  await advance(o);
-                }}
-              >{pickup ? "Picked up" : "Delivered"}</Action>
+              {o.pickup_code ? (
+                <div className="handover">
+                  <p>
+                    Your pickup code
+                    <b>{o.pickup_code}</b>
+                  </p>
+                  <small>Show it at {o.restaurant.name}. They type it in when they give you the food.</small>
+                </div>
+              ) : o.uses_codes ? (
+                <CodeForm label={`${o.customer_name ?? "The customer"}'s delivery code`} submit="Complete delivery" run={finish} />
+              ) : (
+                <Action run={() => finish()}>{pickup ? "Picked up" : "Delivered"}</Action>
+              )}
+              <Contact
+                role="RIDER"
+                orderId={o.id}
+                who={o.customer_name ?? "the customer"}
+                quick={pickup ? ["I'm collecting your food"] : ["I'm on my way", "I'm at your door", "I can't find the address"]}
+              />
             </article>
           );
         })}

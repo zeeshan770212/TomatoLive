@@ -398,6 +398,19 @@ If the same actor repeats a request whose target status already equals the curre
 
 A rider who is not the assigned rider receives `403 FORBIDDEN` or a resource-safe equivalent. The implementation must not reveal another rider's private assignment information unnecessarily.
 
+### 7.4 Handover codes
+
+An order created by a signed-in customer gets two different random 4-digit codes. Orders of the evaluation hook, and those created before codes existed, have none and follow 7.1 and 7.2 unchanged.
+
+- **Pickup:** only the assigned rider sees the code, while the order is `READY`. The restaurant submits it, which performs the transaction of 7.1 with the restaurant as actor. The rider cannot set `PICKED_UP` themself.
+- **Delivery:** only the customer sees the code, while the order is `PICKED_UP`. The rider submits it with `DELIVERED`.
+- **Guessing:** codes are checked under the order's row lock, and each failure is committed. The fifth in a row blocks both codes for 5 minutes. A correct code resets the count.
+- **Lost code:** operations staff can still set either status.
+
+### 7.5 Messages and calls
+
+The customer and the currently assigned rider can write to each other and see each other's first name and phone number while the assignment is active. When it ends, the rider loses access, the customer keeps the messages, and neither sees the number any more. Nobody else can read them.
+
 ## 8. Cancellation policy
 
 The original brief says cancellation rules must exist but does not define the full business policy. The following is the v1 policy to implement and document. If product requirements change it, update this document, `02-database-design.md`, the API contract, and the tests together.

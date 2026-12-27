@@ -4,7 +4,7 @@ import { api, type FoodType, type Me, type MenuItem, type Order, type Restaurant
 import { Drawn, Photo } from "../art";
 import { hasSizes } from "../basket";
 import {
-  Action, bySection, clock, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, More, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
+  Action, bySection, clock, CodeForm, dayAndTime, Dialog, dishText, FoodMark, Form, hour, Icon, More, Pill, Problem, rupees, Shell, shortId, since, useNow, useTitle,
 } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
@@ -184,7 +184,19 @@ function Rail({ id, orders, usual, error, reload }: RailProps) {
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
               {o.status === "READY" &&
                 (o.rider_id ? (
-                  <Coming name={o.rider_name ?? "The rider"} arrival={riders.data?.arrivals.find((a) => a.order_id === o.id)} />
+                  <>
+                    <Coming name={o.rider_name ?? "The rider"} arrival={riders.data?.arrivals.find((a) => a.order_id === o.id)} />
+                    {o.uses_codes && (
+                      <CodeForm
+                        label={`${o.rider_name ?? "The rider"}'s pickup code`}
+                        submit="Hand over"
+                        run={async (code) => {
+                          await api("RESTAURANT", `/orders/${o.id}/handover`, { body: { code } });
+                          await reload();
+                        }}
+                      />
+                    )}
+                  </>
                 ) : (
                   <p className="wait">Finding the nearest rider</p>
                 ))}

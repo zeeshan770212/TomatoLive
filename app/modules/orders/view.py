@@ -123,6 +123,13 @@ def _response(
             "items": items,
             "delivery_address": None if viewer_role == "RESTAURANT" else address,
             "customer_note": order.customer_note,
+            "uses_codes": order.pickup_code is not None,
+            "pickup_code": order.pickup_code
+            if viewer_role == "RIDER" and order.status == "READY"
+            else None,
+            "delivery_code": order.delivery_code
+            if viewer_role == "CUSTOMER" and order.status == "PICKED_UP"
+            else None,
             "cancellation_reason": order.cancellation_reason,
             "cancelled_by": order.cancelled_by,
             "created_at": order.created_at,

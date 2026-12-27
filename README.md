@@ -27,7 +27,8 @@ in [.env.example](.env.example).
 | Bonus | Surge-aware assignment | Not built |
 
 Beyond the brief: web apps for all four roles, menus with sizes and add-ons, fees, GST, coupons,
-Razorpay in test mode with refunds, Google sign-in, turn-by-turn directions, and automatic
+Razorpay in test mode with refunds, Google sign-in, codes that prove each handover, messages and
+calls between customer and rider, turn-by-turn directions, and automatic
 cancellation of orders that wait too long. Not built: payouts, ratings, notifications, and automated
 tests of the screens.
 
@@ -204,6 +205,23 @@ curl -N $API/api/orders/$ORDER_ID/track -H "$CUSTOMER"
 The stream closes after `DELIVERED` or `CANCELLED`. After any other disconnect, reconnect and the new
 `snapshot` has the current state. Browsers' `EventSource` cannot send the `Authorization` header, so
 use `fetch` and read the response body as a stream.
+
+### Handing over the food
+
+Orders placed in the customer app carry two 4-digit codes. Wrong codes run out after 5 tries, for
+5 minutes; staff can finish an order whose code is lost.
+
+| When | Who shows the code | Who types it in | Request |
+|---|---|---|---|
+| Pickup | Rider | Restaurant | `POST /api/orders/{id}/handover` with `{"code": "4821"}` |
+| Delivery | Customer | Rider | `POST /api/orders/{id}/status` with `{"status": "DELIVERED", "code": "0937"}` |
+
+Orders of `/api/eval/actors` customers have no codes (`uses_codes` is `false`), so the status changes
+of the brief work as they are.
+
+From assignment to delivery, the customer and rider can also write to each other
+(`/api/orders/{id}/messages`) and call. A call dials the other person's real number: hiding it, as
+large delivery apps do, needs a paid calling service.
 
 ### Maps, addresses, and directions
 

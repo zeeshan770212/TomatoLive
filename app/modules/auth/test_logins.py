@@ -32,12 +32,13 @@ def is_customer(email: str) -> bool:
     return get_settings().enable_test_logins and email == CUSTOMER
 
 
-def _user(session: Session, email: str, role: str, name: str, phone: str) -> User:
+def _user(session: Session, email: str, role: str, name: str) -> User:
     user = session.scalar(select(User).where(func.lower(User.email) == email, User.role == role))
     if user is None:
         user = User(email=email, role=role)
         session.add(user)
-    user.full_name, user.phone, user.is_active = name, phone, True
+    # No phone: the call button would ring a stranger.
+    user.full_name, user.phone, user.is_active = name, None, True
     if role != "CUSTOMER" and not verify_password(PASSWORD, user.password_hash):
         user.password_hash = hash_password(PASSWORD)
     session.flush()
@@ -46,9 +47,9 @@ def _user(session: Session, email: str, role: str, name: str, phone: str) -> Use
 
 def restore() -> None:
     with transaction() as session:
-        _user(session, CUSTOMER, "CUSTOMER", "Test Customer", "9000000001")
-        owner = _user(session, RESTAURANT, "RESTAURANT", "Test Owner", "9000000002")
-        courier = _user(session, RIDER, "RIDER", "Test Rider", "9000000003")
+        _user(session, CUSTOMER, "CUSTOMER", "Test Customer")
+        owner = _user(session, RESTAURANT, "RESTAURANT", "Test Owner")
+        courier = _user(session, RIDER, "RIDER", "Test Rider")
 
         restaurant = session.scalar(select(Restaurant).where(Restaurant.user_id == owner.id))
         if restaurant is None:

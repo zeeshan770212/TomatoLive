@@ -14,6 +14,7 @@ from app.models import Assignment, Order, OrderEvent, Restaurant
 from app.modules.auth.dependencies import Principal
 from app.modules.dispatch.sessions import close_offer, database_now, open_session
 from app.modules.orders.access import check_access, order_not_found
+from app.modules.orders.codes import check_code
 from app.modules.orders.schemas import OrderResponse
 from app.modules.orders.state_machine import check_transition
 from app.modules.orders.view import order_response
@@ -26,8 +27,9 @@ def change_status(
     requested: str,
     reason: str | None = None,
     preparation_minutes: int | None = None,
+    code: str | None = None,
 ) -> OrderResponse:
-    def work(session: Session) -> OrderResponse:
+    def work(session: Session) -> OrderResponse | ConflictError:
         locks = RowLocks(session)
         order = locks.order(order_id)
         if order is None:
@@ -36,11 +38,70 @@ def change_status(
         if principal.role == "ADMIN" and not principal.is_staff("OPERATIONS"):
             raise ForbiddenError("Your role may not change orders")
         if check_transition(order.status, requested, principal.role):
+            # Staff can finish an order whose code is lost.
+            if principal.role == "RIDER" and (
+                refusal := _check_rider(session, locks, principal, order, code)
+            ):
+                return refusal
             _apply(session, locks, principal, order, requested, reason, preparation_minutes)
             session.flush()
         return order_response(session, order, principal.role)
 
-    return run_in_transaction(work)
+    return _finish(run_in_transaction(work))
+
+
+def _finish(result: OrderResponse | ConflictError) -> OrderResponse:
+    if isinstance(result, ConflictError):  # returned until now, so that a wrong code is counted
+        raise result
+    return result
+
+
+def _check_rider(
+    session: Session, locks: RowLocks, principal: Principal, order: Order, code: str | None
+) -> ConflictError | None:
+    """The codes of an order that has them. `order` may move to the requested status."""
+    if order.delivery_code is None:
+        return None
+    _own_assignment(locks, principal, order)
+    if order.status == "READY":
+        return ConflictError(
+            "Show your pickup code to the restaurant, which confirms the pickup",
+            code="CODE_REQUIRED",
+        )
+    now = database_now(session)
+    return check_code(order, order.delivery_code, code, "customer", now)
+
+
+def hand_over(principal: Principal, order_id: uuid.UUID, code: str) -> OrderResponse:
+    """The restaurant confirms that the right rider took the food."""
+
+    def work(session: Session) -> OrderResponse | ConflictError:
+        locks = RowLocks(session)
+        order = locks.order(order_id)
+        if order is None:
+            raise order_not_found()
+        check_access(session, principal, order)
+        if principal.role != "RESTAURANT":
+            raise ForbiddenError("Only the restaurant can hand over the food")
+        if order.status != "PICKED_UP":  # repeating it is harmless
+            assignment = locks.active_assignment(order_id)
+            if order.status != "READY" or assignment is None or order.pickup_code is None:
+                raise ConflictError(
+                    "This order is not waiting to be collected with a code",
+                    code="INVALID_STATE_TRANSITION",
+                    details={"current_status": order.status, "requested_status": "PICKED_UP"},
+                )
+            now = database_now(session)
+            if refusal := check_code(order, order.pickup_code, code, "rider", now):
+                return refusal
+            order.picked_up_at = assignment.picked_up_at = now
+            assignment.status = "PICKED_UP"
+            details = {"code_checked": True}
+            _record(session, order, "PICKED_UP", now, "RESTAURANT", principal.user_id, details)
+            session.flush()
+        return order_response(session, order, principal.role)
+
+    return _finish(run_in_transaction(work))
 
 
 def _apply(

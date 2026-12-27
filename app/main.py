@@ -17,6 +17,7 @@ from app.modules.evaluation.router import router as evaluation_router
 from app.modules.locations.router import router as locations_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.operations.router import router as operations_router
+from app.modules.orders.messages import router as messages_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments import razorpay
 from app.modules.payments.router import checkout_router
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
         catalog_router,
         photos_router,
         orders_router,
+        messages_router,
         coupons_router,
         payments_router,
         locations_router,

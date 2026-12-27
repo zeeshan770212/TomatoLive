@@ -794,6 +794,9 @@ ALLOWED: dict[tuple[str, str], set[str]] = {
     ("POST", "/api/orders/{order_id}/status"): MANAGERS,
     ("GET", "/api/orders/{order_id}/track"): STAFF,
     ("GET", "/api/orders/{order_id}/route"): STAFF,
+    ("POST", "/api/orders/{order_id}/handover"): set(),
+    ("GET", "/api/orders/{order_id}/messages"): set(),
+    ("POST", "/api/orders/{order_id}/messages"): set(),
     ("GET", "/api/restaurants/{restaurant_id}/arrivals"): set(),
     ("POST", "/api/payments/checkout"): set(),
     ("POST", "/api/payments/razorpay/confirm"): set(),
@@ -840,6 +843,8 @@ def test_every_route_refuses_the_wrong_caller(
     }
     bodies: dict[tuple[str, str], Any] = {
         ("POST", "/api/orders/{order_id}/status"): {"status": "ACCEPTED"},
+        ("POST", "/api/orders/{order_id}/handover"): {"code": "0000"},
+        ("POST", "/api/orders/{order_id}/messages"): {"text": "x"},
         ("POST", "/api/payments/checkout"): {"order_id": order_id},
         ("POST", "/api/payments/razorpay/confirm"): {
             "order_id": order_id,

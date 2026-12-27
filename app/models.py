@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     Double,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -295,6 +296,7 @@ class Order(Base):
         CheckConstraint(
             "delivered_at IS NULL OR cancelled_at IS NULL", name="not_delivered_and_cancelled"
         ),
+        CheckConstraint("(pickup_code IS NULL) = (delivery_code IS NULL)", name="codes_together"),
         _coordinates("delivery_latitude", "delivery_longitude"),
         Index("ix_orders_customer_created", "customer_id", text("created_at DESC")),
         Index(
@@ -328,6 +330,11 @@ class Order(Base):
     delivery_latitude: Mapped[float]
     delivery_longitude: Mapped[float]
     customer_note: Mapped[str | None] = mapped_column(Text)
+    # Shown by the rider to the restaurant, and by the customer to the rider.
+    pickup_code: Mapped[str | None] = mapped_column(String(4))
+    delivery_code: Mapped[str | None] = mapped_column(String(4))
+    code_failures: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    code_locked_until: Mapped[datetime | None]
     accepted_at: Mapped[datetime | None]
     ready_by: Mapped[datetime | None]  # when the restaurant said the food would be ready
     ready_at: Mapped[datetime | None]
@@ -557,6 +564,23 @@ class Assignment(Base):
     completed_at: Mapped[datetime | None]
     cancelled_at: Mapped[datetime | None]
     release_reason: Mapped[str | None] = mapped_column(String(100))
+
+
+class OrderMessage(Base):
+    """Between a customer and the rider bringing their order."""
+
+    __tablename__ = "order_messages"
+    __table_args__ = (
+        CheckConstraint("sender_role IN ('CUSTOMER', 'RIDER')", name="sender_valid"),
+        Index("ix_order_messages_order", "order_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"))
+    sender_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    sender_role: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(String(500))
+    sent_at: Mapped[Now]
 
 
 class OrderEvent(Base):

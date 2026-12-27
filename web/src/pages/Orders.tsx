@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, type Order, type Status, usePages, usePoll, useTracking } from "../api";
 import { Photo } from "../art";
+import { Contact } from "../Contact";
 import { LiveMap, type Pin } from "../LiveMap";
 import { type Outcome, pay } from "../pay";
 import { useRoute } from "../route";
@@ -140,6 +141,18 @@ export function OrderPage() {
         {status === "ACCEPTED" && order.ready_by && <Promise by={order.ready_by} />}
         {status === "CANCELLED" && <Cancelled order={order} />}
         {unpaid && <Pay order={order} reload={reload} />}
+        {order.delivery_code && status === "PICKED_UP" && (
+          <div className="handover">
+            <p>
+              Your delivery code
+              <b>{order.delivery_code}</b>
+            </p>
+            <small>Tell it to {order.rider_name ?? "your rider"} only when you have your food.</small>
+          </div>
+        )}
+        {order.rider_id && !finished && (
+          <Contact role="CUSTOMER" orderId={id} who={order.rider_name ?? "your rider"} quick={["I'm coming down", "Please call when you're here"]} />
+        )}
         <Steps order={order} status={status} />
         <section>
           <h2>{order.restaurant.name}</h2>

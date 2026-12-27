@@ -536,3 +536,20 @@ td small { display: block; color: var(--soft); }
 .or { width: 100%; display: flex; align-items: center; gap: 0.8rem; font-size: 0.92rem; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .who { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Handing over the food, and reaching each other */
+.handover { width: 100%; grid-column: 1 / -1; background: var(--amber); border-radius: 14px; padding: 0.9rem 1.1rem; display: grid; gap: 0.35rem; }
+.handover p { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-weight: 650; color: var(--ink); }
+.handover b { font-size: 2rem; line-height: 1; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+.code-form { width: 100%; grid-column: 1 / -1; display: grid; gap: 0.6rem; }
+.code-form input { font-size: 1.5rem; letter-spacing: 0.35em; text-align: center; font-variant-numeric: tabular-nums; }
+.contact { width: 100%; grid-column: 1 / -1; display: grid; gap: 0.7rem; }
+.contact > .row:first-child > * { flex: 1; min-height: 2.9rem; font-size: 1rem; grid-column: auto; }
+.contact .count { background: var(--tomato); color: #fff; border-radius: 99px; min-width: 1.4rem; padding: 0 0.4rem; text-align: center; }
+.contact .log { max-height: 16rem; overflow-y: auto; }
+.contact .log p { color: inherit; }
+.contact .log .mine { color: #fff; }
+.contact .log time { display: block; font-size: 0.75rem; opacity: 0.7; }
+.contact form { flex-wrap: nowrap; }
+.contact form input { flex: 1; min-width: 0; }
+.contact form button { min-height: 0 !important; }

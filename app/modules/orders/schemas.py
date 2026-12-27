@@ -11,6 +11,7 @@ CouponCode = Annotated[
     Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+$"),
     AfterValidator(str.upper),
 ]
+HandoverCode = Annotated[str, Field(pattern=r"^[0-9]{4}$", examples=["4821"])]
 OrderStatus = Literal["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]
 RequestedStatus = Literal["ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]
 PaymentStatus = Literal["PENDING", "SUCCEEDED", "FAILED", "REFUNDED"]
@@ -81,6 +82,13 @@ class UpdateOrderStatusRequest(BaseModel):
         None,
         description="With `ACCEPTED`: when the food will be ready. Default: the restaurant's own",
     )
+    code: HandoverCode | None = Field(
+        None, description="With `DELIVERED`: the customer's code, if the order uses codes"
+    )
+
+
+class HandoverRequest(BaseModel):
+    code: HandoverCode = Field(description="As shown by the rider")
 
 
 class ChosenOption(BaseModel):
@@ -127,6 +135,11 @@ class OrderResponse(BaseModel):
         description="Hidden from the restaurant, which does not need it"
     )
     customer_note: str | None
+    uses_codes: bool = Field(description="Whether handing over the food needs a code")
+    pickup_code: str | None = Field(description="Only for the rider, until pickup")
+    delivery_code: str | None = Field(
+        description="Only for the customer, while the food is on its way"
+    )
     cancellation_reason: str | None
     cancelled_by: Literal["CUSTOMER", "RESTAURANT", "ADMIN", "SYSTEM"] | None = Field(
         description="`SYSTEM` when a step took too long"
