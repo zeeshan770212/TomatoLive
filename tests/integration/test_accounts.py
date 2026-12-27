@@ -741,6 +741,8 @@ PUBLIC = {
     ("POST", "/api/payments/razorpay/webhook"),
     ("POST", "/api/eval/actors"),
     ("GET", "/api/restaurants"),
+    ("GET", "/api/places"),
+    ("GET", "/api/places/at"),
     ("GET", "/api/restaurants/{restaurant_id}"),
     ("GET", "/api/restaurants/{restaurant_id}/menu"),
     ("GET", "/api/photos/{photo_id}"),

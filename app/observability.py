@@ -61,6 +61,8 @@ def configure_logging(service: str, level: str) -> None:
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
+    # It writes whole addresses too, and those sent to the map servers say where people are.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 _CONTENT_POLICY = "; ".join(

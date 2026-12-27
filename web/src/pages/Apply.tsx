@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Me, type Point, usePoll } from "../api";
-import { LiveMap } from "../LiveMap";
+import { Spot } from "../places";
 import { Form } from "../ui";
 import { PhoneField } from "./Doors";
 
@@ -98,13 +98,15 @@ async function savePerson(me: Me, { person, phone, ...rest }: Record<string, str
 
 function RestaurantDetails({ me, before, path, onSent }: FormProps) {
   const [place, setPlace] = useState<Point | null>(before);
+  const [address, setAddress] = useState(before?.address ?? "");
+  const [typed, setTyped] = useState(!!before?.address); // their own words are never replaced
   return (
     <>
       <h1>Tell us about your restaurant</h1>
       <Form
         submit="Send for approval"
         run={async (v) => {
-          if (!place) throw new Error("Tap the map to show where riders should collect.");
+          if (!place) throw new Error("Search for your restaurant, or move the map to it.");
           const body = { ...(await savePerson(me, v)), tax_number: v.tax_number || null, lat: place.lat, lng: place.lng };
           await api("RESTAURANT", path, { method: "PUT", body });
           await onSent();
@@ -115,19 +117,27 @@ function RestaurantDetails({ me, before, path, onSent }: FormProps) {
           Restaurant name
           <input name="name" defaultValue={before?.name} maxLength={200} required />
         </label>
+        <Spot
+          role="RESTAURANT"
+          label="Restaurant location"
+          hint="Move the map until the pin is on your door. That's where riders will collect."
+          point={place}
+          setPoint={setPlace}
+          setArea={(area) => typed || setAddress(area)}
+        />
         <label>
           Address
-          <input name="address" defaultValue={before?.address} maxLength={500} required />
-        </label>
-        <div className="picker">
-          <LiveMap
-            label="Restaurant location"
-            pins={place ? [{ id: "me", kind: "restaurant", lat: place.lat, lng: place.lng }] : []}
-            fitKey="once"
-            onPick={setPlace}
+          <input
+            name="address"
+            value={address}
+            onChange={(e) => {
+              setTyped(true);
+              setAddress(e.target.value);
+            }}
+            maxLength={500}
+            required
           />
-          <small>Tap the map where riders should collect.</small>
-        </div>
+        </label>
         <label>
           FSSAI licence number
           <input name="licence_number" inputMode="numeric" defaultValue={before?.licence_number ?? ""} maxLength={40} required />

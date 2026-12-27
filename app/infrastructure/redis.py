@@ -29,7 +29,11 @@ def limit_key(scope: str, subject: object, window: int) -> str:
 
 
 def road_key(path: str) -> str:
-    return f"road:{path}"
+    return f"road:2:{path}"
+
+
+def place_key(question: str) -> str:
+    return f"place:{question}"
 
 
 def rider_channel(rider_id: object) -> str:

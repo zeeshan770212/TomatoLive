@@ -9,6 +9,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PLACEHOLDER_JWT_SECRET = "replace-with-a-secure-secret"
 
 
+# "off", because an empty setting means its default.
+MAP_SERVER = r"^(https?://\S+|off)$"
+
+
 class Settings(BaseSettings):
     # hide_input_in_errors keeps secrets out of startup validation messages.
     model_config = SettingsConfigDict(
@@ -80,6 +84,7 @@ class Settings(BaseSettings):
     rate_limit_user_per_minute: int = Field(600, ge=1)
     rate_limit_location_per_minute: int = Field(120, ge=1)
     rate_limit_support_per_minute: int = Field(30, ge=1)
+    rate_limit_places_per_minute: int = Field(60, ge=1)
     rate_limit_auth_per_minute: int = Field(30, ge=1)
 
     dispatch_initial_radius_m: int = Field(3000, ge=1)
@@ -103,7 +108,8 @@ class Settings(BaseSettings):
     eta_min_minutes: int = Field(1, ge=0)
     eta_max_minutes: int = Field(180, ge=1)
     eta_min_recalc_interval_seconds: int = Field(0, ge=0)
-    routing_url: str = Field("", pattern=r"^(https?://\S+)?$")
+    routing_url: str = Field("https://router.project-osrm.org", pattern=MAP_SERVER)
+    geocoding_url: str = Field("https://photon.komoot.io", pattern=MAP_SERVER)
 
     sse_heartbeat_interval_seconds: int = Field(15, ge=1)
     sse_client_buffer_max_events: int = Field(100, ge=1)

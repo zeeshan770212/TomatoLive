@@ -1,6 +1,6 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CITY, type Point } from "./api";
 import { Icon } from "./ui";
 
@@ -9,6 +9,8 @@ export type Pin = Point & {
   kind: "restaurant" | "home" | "rider";
   label?: string;
   faded?: boolean;
+  /** Degrees from north. Turns the marker into an arrow. */
+  heading?: number | null;
 };
 
 const ICONS = {
@@ -25,35 +27,39 @@ type Props = {
   lines?: Line[];
   /** Pins to keep in view as they move, until the user moves the map. Adds the map buttons. */
   keep?: string[];
-  onPick?: (point: Point) => void;
-  /** Where to look while there are no pins. */
-  centre?: Point;
+  /** A pin to stay close to, as when navigating. A button switches to the whole way. */
+  follow?: string;
+  /** Shown over the map. */
+  children?: ReactNode;
   /** Refits the view when this changes. By default, when pins come or go. */
   fitKey?: string;
   label: string;
 };
 
-export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey, label }: Props) {
+export function baseMap(box: HTMLElement, options: L.MapOptions = {}) {
+  const map = L.map(box, { zoomControl: false, attributionControl: true, ...options });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(map);
+  return map;
+}
+
+export function LiveMap({ pins, lines = [], keep, follow, fitKey, label, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
   const routes = useRef<L.Polyline[]>([]);
   const fitting = useRef(false);
   const [moved, setMoved] = useState(false); // by the user, so the map must not move by itself
-  const pick = useRef(onPick);
-  pick.current = onPick;
+  const [wide, setWide] = useState(false);
 
   useEffect(() => {
-    const m = L.map(box.current!, { zoomControl: false, attributionControl: true });
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    }).addTo(m);
-    m.setView(centre, 14);
+    const m = baseMap(box.current!);
+    m.setView(CITY, 14);
     const user = () => fitting.current || setMoved(true);
     m.on("dragstart", user);
     m.on("zoomstart", user);
-    m.on("click", (e) => pick.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
     map.current = m;
     const resize = new ResizeObserver(() => m.invalidateSize());
     resize.observe(box.current!);
@@ -75,13 +81,16 @@ export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey,
       if (!marker) {
         const icon = L.divIcon({
           className: `pin ${pin.kind}`,
-          html: `<svg viewBox="0 0 24 24">${ICONS[pin.kind]}</svg>`,
+          html: `<svg viewBox="0 0 24 24">${ICONS[pin.kind]}</svg><svg class="way" viewBox="0 0 24 24"><path d="m12 3 7 17-7-4-7 4Z"/></svg>`,
           iconSize: [34, 34],
         });
         marker = L.marker(pin, { icon, keyboard: false, alt: pin.label ?? pin.kind }).addTo(m);
         markers.current.set(pin.id, marker);
       }
       marker.setLatLng(pin);
+      const face = marker.getElement();
+      face?.classList.toggle("arrow", pin.heading != null);
+      if (pin.heading != null) face?.style.setProperty("--heading", `${pin.heading}deg`);
       marker.setOpacity(pin.faded ? 0.45 : 1);
       if (pin.label) {
         // As text, never HTML: names come from other people.
@@ -104,16 +113,18 @@ export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey,
     });
   });
 
+  // Room for the pins themselves, the buttons, and the instructions along the top.
+  const top = follow ? 140 : 56;
   const fit = useCallback((shown: Point[]) => {
     const m = map.current!;
     fitting.current = true;
     // Markers glide between pings, but must not glide when the map itself jumps.
     box.current!.classList.add("still");
-    m.fitBounds(L.latLngBounds(shown.map((p) => [p.lat, p.lng])), { padding: [56, 56], maxZoom: 17, animate: false });
+    m.fitBounds(L.latLngBounds(shown.map((p) => [p.lat, p.lng])), { paddingTopLeft: [56, top], paddingBottomRight: [76, 56], maxZoom: 17, animate: false });
     if (shown.length === 1) m.setZoom(16, { animate: false });
     fitting.current = false;
     requestAnimationFrame(() => requestAnimationFrame(() => box.current?.classList.remove("still")));
-  }, []);
+  }, [top]);
 
   const key = fitKey ?? pins.map((p) => p.id).join();
   useEffect(() => {
@@ -125,15 +136,31 @@ export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey,
   const where = kept.map((p) => `${p.id}${p.lat},${p.lng}`).join();
   const aim = kept.map((p) => p.id).join();
   const aimed = useRef("");
+  const leader = follow && !wide ? pins.find((p) => p.id === follow) : undefined;
   useEffect(() => {
-    if (!kept.length || moved) return;
+    if (moved) return;
     const m = map.current!;
+    if (leader) {
+      const joining = aimed.current !== "leader";
+      fitting.current = true;
+      if (joining) box.current!.classList.add("still");
+      m.setView(leader, joining ? 17 : m.getZoom(), { animate: !joining });
+      fitting.current = false;
+      if (joining) requestAnimationFrame(() => requestAnimationFrame(() => box.current?.classList.remove("still")));
+      aimed.current = "leader";
+      return;
+    }
+    if (!kept.length) return;
     const bounds = L.latLngBounds(kept.map((p) => [p.lat, p.lng]));
-    const zoom = Math.min(17, m.getBoundsZoom(bounds, false, L.point(112, 112)));
-    const lost = !m.getBounds().pad(-0.12).contains(bounds);
+    const zoom = Math.min(17, m.getBoundsZoom(bounds, false, L.point(132, top + 56)));
+    const size = m.getSize();
+    const lost = kept.some((p) => {
+      const { x, y } = m.latLngToContainerPoint(p);
+      return x < 30 || y < top - 26 || x > size.x - 50 || y > size.y - 30;
+    });
     if (aimed.current !== aim || lost || (kept.length > 1 && zoom > m.getZoom())) fit(kept);
     aimed.current = aim;
-  }, [where, moved]);
+  }, [where, moved, wide, leader?.lat, leader?.lng]);
 
   const zoom = (by: number) => {
     setMoved(true);
@@ -142,8 +169,22 @@ export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey,
   return (
     <div className="map">
       <div ref={box} role="region" aria-label={label} />
+      {children}
       {keep && (
         <div className="map-buttons">
+          {follow && (
+            <button
+              type="button"
+              aria-label={wide ? "Follow me" : "Show the whole way"}
+              onClick={() => {
+                aimed.current = "";
+                setWide(!wide);
+                setMoved(false);
+              }}
+            >
+              <Icon name={wide ? "bike" : "map"} />
+            </button>
+          )}
           <button type="button" aria-label="Zoom in" onClick={() => zoom(1)}>
             +
           </button>

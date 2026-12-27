@@ -18,6 +18,20 @@ from tests.integration.conftest import Shop
 ROAD = [[78.50, 17.40], [78.51, 17.41], [78.52, 17.42]]
 
 
+def step(kind: str, points: int, way: str | None = None, **more: Any) -> dict[str, Any]:
+    does = {"type": kind, **({"modifier": way} if way else {})}
+    if "exit" in more:
+        does["exit"] = more.pop("exit")
+    return {"maneuver": does, "geometry": {"coordinates": [[0, 0]] * points}, **more}
+
+
+STEPS = [
+    step("depart", 2, "left", name="Station Road"),
+    step("turn", 2, "sharp right", name="Abids Road"),
+    step("arrive", 2, name=""),
+]
+
+
 def spot(shop: Shop, order_id: str) -> tuple[dict[str, float], dict[str, float]]:
     order = shop.api.get(f"/api/orders/{order_id}", shop.customer).json()
     ends = [order["restaurant"], order["delivery_address"]]
@@ -60,7 +74,7 @@ def routing(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., list[str]
 
 
 def good(_: httpx.Request) -> httpx.Response:
-    route = {"distance": 3210.4, "geometry": {"coordinates": ROAD}}
+    route = {"distance": 3210.4, "geometry": {"coordinates": ROAD}, "legs": [{"steps": STEPS}]}
     return httpx.Response(200, json={"routes": [route]})
 
 
@@ -100,7 +114,11 @@ def test_routes_follow_roads_and_are_kept(shop: Shop, routing: Any) -> None:
     first = legs(shop, order_id)
     assert (first[0]["by_road"], first[0]["distance_m"]) == (True, 3210)
     assert first[0]["points"][1:-1] == [[lat, lng] for lng, lat in ROAD]
-    assert legs(shop, order_id) == first
+    # Counted from the rider: the road's own first point comes after theirs.
+    assert first[0]["turns"] == [
+        {"at": 2, "turn": "SHARP_RIGHT", "road": "Abids Road", "exit": None}
+    ]
+    assert legs(shop, order_id) == first  # from the cache, turns included
     assert len(asked) == 1
     ends = f"{kitchen['lng']:.4f},{kitchen['lat']:.4f};{home['lng']:.4f},{home['lat']:.4f}"
     assert asked[0].startswith(f"https://roads.test/route/v1/driving/{ends}?")
@@ -113,6 +131,9 @@ def test_routes_follow_roads_and_are_kept(shop: Shop, routing: Any) -> None:
         lambda _: httpx.Response(200, text="<html>"),
         lambda _: httpx.Response(200, json={"code": "NoRoute", "routes": []}),
         lambda _: httpx.Response(200, json={"routes": [{"distance": 1}]}),
+        lambda _: httpx.Response(
+            200, json={"routes": [{"distance": 1, "geometry": {"coordinates": ROAD}, "legs": []}]}
+        ),
         lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=r)),
     ],
 )
@@ -124,6 +145,24 @@ def test_a_broken_routing_server_leaves_a_straight_line(
     for _ in range(3):
         assert legs(shop, order_id)[0]["by_road"] is False
     assert len(asked) == 1  # then it is left alone for a while
+
+
+def test_only_real_turns_are_told() -> None:
+    steps = [
+        step("depart", 3, "right", name="A"),
+        step("new name", 2, "straight", name="B"),
+        step("fork", 2, "straight", name="C"),
+        step("roundabout", 4, "slight left", name="", exit=2),
+        step("exit roundabout", 2, "right", name="D"),
+        step("continue", 3, "uturn", name=""),
+        step("arrive", 2, "left", name=""),
+    ]
+    told = [(t.at, t.turn, t.road, t.exit) for t in roads._turns(steps)]
+    assert told == [
+        (3, "STRAIGHT", "C", None),
+        (4, "ROUNDABOUT", "D", 2),
+        (8, "UTURN", None, None),
+    ]
 
 
 def test_a_place_without_roads_does_not_stop_other_routes(shop: Shop, routing: Any) -> None:

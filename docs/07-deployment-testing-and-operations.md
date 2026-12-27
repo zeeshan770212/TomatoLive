@@ -291,6 +291,7 @@ The following are the initial configuration contract. Values are defaults for lo
 | `RATE_LIMIT_USER_PER_MINUTE` | `600` | No | Requests per authenticated user |
 | `RATE_LIMIT_LOCATION_PER_MINUTE` | `120` | No | Location pings per rider |
 | `RATE_LIMIT_SUPPORT_PER_MINUTE` | `30` | No | AI support questions per user |
+| `RATE_LIMIT_PLACES_PER_MINUTE` | `60` | No | Address searches, for each account or visitor |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `30` | No | Login and register attempts per IP |
 | `DISPATCH_INITIAL_RADIUS_M` | `3000` | No | Initial candidate search radius |
 | `DISPATCH_MAX_RADIUS_M` | `8000` | No | Maximum configured radius expansion |
@@ -311,7 +312,8 @@ The following are the initial configuration contract. Values are defaults for lo
 | `ETA_MIN_MINUTES` | `1` | No | Lower bound on displayed ETA |
 | `ETA_MAX_MINUTES` | `180` | No | Upper bound on displayed ETA |
 | `ETA_MIN_RECALC_INTERVAL_SECONDS` | `0` | No | Optional ETA throttle; `0` recalculates on every ping |
-| `ROUTING_URL` | Empty | No | An OSRM server for routes along roads; empty draws straight lines. It receives positions, never names |
+| `ROUTING_URL` | `https://router.project-osrm.org` | No | An OSRM server for routes and turns along roads; `off` draws straight lines. It receives positions, never names. The default is a public demo server for light use |
+| `GEOCODING_URL` | `https://photon.komoot.io` | No | A Photon server for address search, or `off`. It receives searched text and map points, never names. The default is a public server for light use |
 | `SSE_HEARTBEAT_INTERVAL_SECONDS` | `15` | No | SSE keepalive interval |
 | `SSE_CLIENT_BUFFER_MAX_EVENTS` | `100` | No | Per-client event buffer |
 | `SSE_MAX_CONNECTIONS_PER_PROCESS` | `1000` | No | Initial guardrail to validate under load |

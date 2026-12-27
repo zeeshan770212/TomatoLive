@@ -7,7 +7,7 @@ import { type Outcome, pay } from "../pay";
 import { useRoute } from "../route";
 import type { Line } from "../basket";
 import { useStore } from "../store";
-import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, More, Pill, Problem, rupees, shortId, useNow, useTitle } from "../ui";
+import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, km, More, Pill, Problem, rupees, shortId, useNow, useTitle } from "../ui";
 
 export const HEADLINE: Record<Status, string> = {
   PLACED: "Waiting for the restaurant",
@@ -130,6 +130,11 @@ export function OrderPage() {
           </p>
         )}
         <h1 aria-live="polite">{headline}</h1>
+        {rider && !rider.stale && way.metres !== null && (
+          <p className="soft">
+            {order.rider_name ?? "Your rider"} is {km(way.metres)} from {status === "PICKED_UP" ? "you" : "the restaurant"}
+          </p>
+        )}
         {rider?.stale && <p className="notice">Your rider's signal dropped. The map shows where they were last seen.</p>}
         {!track.connected && !finished && track.status && <p className="soft">Reconnecting…</p>}
         {status === "ACCEPTED" && order.ready_by && <Promise by={order.ready_by} />}

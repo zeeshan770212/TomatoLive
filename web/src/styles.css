@@ -96,7 +96,7 @@ dialog::backdrop { background: #221a17a6; }
 dialog > div { display: grid; gap: 1.1rem; padding: 1.3rem; }
 dialog header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 dialog header .quiet { display: grid; margin: -0.5rem; }
-dialog .map { height: 240px; border-radius: 12px; }
+dialog .map { height: 260px; border-radius: 14px; }
 .areas { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .choices-list { display: grid; gap: 0.6rem; }
 .choices-list button { width: 100%; display: flex; gap: 0.8rem; align-items: start; text-align: left; padding: 0.8rem 0.9rem; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
@@ -273,6 +273,16 @@ dialog .map { height: 240px; border-radius: 12px; }
 .pin svg { position: absolute; inset: 5px; width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .pin.restaurant { background: #c77800; }
 .pin.rider { background: var(--tomato); transition: transform 2s linear; }
+.pin .way { display: none; }
+.pin.arrow { background: #1d6ae5; width: 40px !important; height: 40px !important; margin: -20px 0 0 -20px !important; }
+.pin.arrow svg { display: none; }
+.pin.arrow .way { display: block; inset: 5px; width: 24px; height: 24px; fill: #fff; transform: rotate(var(--heading)); }
+.ride .pin.rider { transition-duration: 1s; }
+.guide { position: absolute; z-index: 1000; top: 0.9rem; left: 0.9rem; right: 4.6rem; max-width: 30rem; display: flex; align-items: center; gap: 0.9rem; padding: 0.8rem 1rem; border-radius: 16px; background: var(--veg); color: #fff; box-shadow: var(--shade); }
+.guide .icon { width: 44px; height: 44px; flex: none; stroke-width: 2.6; }
+.guide p { min-width: 0; font-size: 1.05rem; line-height: 1.3; }
+.guide b { display: block; font-size: 1.6rem; font-weight: 800; line-height: 1.15; }
+.guide small { display: block; color: inherit; margin-top: 0.15rem; }
 .leaflet-zoom-anim .pin.rider, .still .pin.rider { transition: none; }
 .map { position: relative; }
 .map > [role="region"] { position: absolute; inset: 0; border-radius: inherit; font: inherit; }
@@ -324,7 +334,21 @@ dialog .map { height: 240px; border-radius: 12px; }
 .path li { padding-top: 0.5rem; border-top: 4px solid var(--line); flex: 1; min-width: 7.5rem; }
 .path .done { border-color: var(--veg); }
 .path [aria-current] { border-color: var(--tomato); color: var(--ink); font-weight: 700; }
-.picker .map { height: 260px; border-radius: 12px; margin-bottom: 0.4rem; }
+.spot { display: grid; gap: 0.6rem; justify-items: start; }
+.spot > * { width: 100%; }
+.spot > .link { width: auto; }
+.spot .map { height: 300px; border-radius: 14px; }
+.stake { position: absolute; z-index: 900; left: 50%; top: 50%; width: 44px; height: 44px; margin: -40px 0 0 -22px; pointer-events: none; filter: drop-shadow(0 4px 4px #221a1755); }
+.stake .icon { fill: var(--tomato); stroke: #fff; stroke-width: 1.4; }
+.find { position: relative; width: 100%; }
+.find ul { display: grid; border: 1px solid var(--line); border-radius: 12px; margin-top: 0.4rem; overflow: hidden; }
+.find li + li { border-top: 1px solid var(--line); }
+.find li button { width: 100%; display: flex; gap: 0.7rem; align-items: start; text-align: left; padding: 0.7rem 0.8rem; background: var(--paper); border: 0; border-radius: 0; font-weight: 400; }
+.find li button:hover, .find li button:focus-visible { background: var(--wash); }
+.find li .icon { flex: none; color: var(--tomato); }
+.find li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.find li strong, .find li span small { display: block; }
+.find li button > small { flex: none; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 1.2rem; }
 .cards article { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 1.1rem; display: grid; gap: 0.9rem; }
 .cards .map { height: 170px; border-radius: 12px; }
@@ -421,6 +445,7 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
   .basket { position: static; }
   .follow, .ride { grid-template-columns: minmax(0, 1fr); }
   .follow > .map, .ride > .map { height: 44dvh; position: relative; top: 0; }
+  .ride > .map { height: 52dvh; }
   .sheet { border-radius: 22px 22px 0 0; margin-top: -22px; z-index: 1; }
   .eta b { font-size: 4.2rem; }
   .history li { grid-template-columns: 64px minmax(0, 1fr); }

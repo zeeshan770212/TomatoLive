@@ -1134,10 +1134,14 @@ Record p50/p95/p99 write latency, Redis CPU/network, API CPU/memory, event fan-o
 
 ## 20a. Maps and arrival times
 
-- **Routes:** with `ROUTING_URL` set, routes follow roads. Answers are kept in Redis for a day, and positions are rounded to 11 metres so that nearby requests share one. If the server fails it is left alone for 30 seconds, and routes are straight lines meanwhile.
+- **Routes:** routes follow roads, unless `ROUTING_URL` is `off`. Answers are kept in Redis for a day, and positions are rounded to 11 metres so that nearby requests share one. If the server fails it is left alone for 30 seconds, and routes are straight lines meanwhile.
 - **Asking rarely:** the page shortens the route itself as the rider moves. It asks for a new one only when the order's status changes or the rider is more than 80 metres off the route.
 - **Privacy:** the routing server receives positions, never names or order IDs. Restaurants cannot request a route, because it ends at the customer's door.
 - **Restaurants get a timer, not a map:** `/api/restaurants/{id}/arrivals` estimates each rider's arrival. If the rider has a nearer pickup first, that detour and its handling time are included.
+- **Turns:** the route lists each place where the rider has something to do, as an index into its points. Going straight on and changes of road name are left out. The rider's page measures the distance to each turn itself, with every GPS fix, and never waits for the server.
+- **Doubling back:** a route may use the same street twice. The page remembers how far the rider has come, so that it does not jump to the later part.
+- **Address search:** `/api/places` and `/api/places/at` ask a Photon server (`GEOCODING_URL`). A search is sent with the person's position rounded to 11 km. Answers are kept for a day under a hash, so neither the words nor the place can be read from Redis. If the server fails it is left alone for 15 seconds, and people choose an area or move the map.
+- **The pin decides:** the address text is for people to read. Distance, fees, and routes use the pin.
 - The ETA still uses straight-line distance (Section 15), so that it never depends on another service.
 
 ## 21. Configuration

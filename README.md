@@ -168,11 +168,24 @@ The stream closes after `DELIVERED` or `CANCELLED`. After any other disconnect, 
 `snapshot` has the current state. Browsers' `EventSource` cannot send the `Authorization` header, so
 use `fetch` and read the response body as a stream.
 
-Maps show straight dashed lines until `ROUTING_URL` in `.env` names an
-[OSRM](https://project-osrm.org) server; then routes follow roads. That server is sent the positions of
-riders, restaurants, and customers, without names. The public demo server
-(`https://router.project-osrm.org`) is fine for a trial, but real customers need your own.
-Background tiles come from OpenStreetMap's public servers, which are also only for light use.
+### Maps, addresses, and directions
+
+Customers and restaurants search for their address or use their GPS, then place a pin on the exact
+building. Riders get turn-by-turn directions, first to the restaurant and then to the customer, and a
+new route if they leave it.
+
+It works without keys, using three free public services. All are for light use, so run your own or pay
+for one before you have many real customers:
+
+| Service | Setting in `.env` | Used for | Is sent |
+|---|---|---|---|
+| [Photon](https://photon.komoot.io) | `GEOCODING_URL` | Address search | What people type, and the points they choose |
+| [OSRM](https://project-osrm.org) | `ROUTING_URL` | Routes and turns | Positions of riders, restaurants, and customers |
+| [OpenStreetMap](https://www.openstreetmap.org) | | The map's background | The area on screen, by the browser itself |
+
+None is sent names, order numbers, or accounts. Set `GEOCODING_URL` or `ROUTING_URL` to `off` to stop
+using it: people then pick an area and move the pin, and routes are straight dashed lines. Phones share
+their location only with `https://` sites (and `localhost`).
 
 The ETA is approximate: straight-line distance times 1.3, at 20 km/h. Before pickup it includes the
 trip to the restaurant and 3 minutes of handling. It is `null` when the rider's position is unknown.

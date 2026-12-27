@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import asdict
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -55,11 +56,19 @@ async def track_order(
     return TrackingResponse(tracker)
 
 
+class RouteTurn(BaseModel):
+    at: int = Field(description="Index in `points` where to turn")
+    turn: roads.Turn
+    road: str | None = Field(description="The road to turn onto, if it has a name")
+    exit: int | None = Field(description="Which exit to take from a roundabout")
+
+
 class RouteLeg(BaseModel):
     to: Literal["RESTAURANT", "CUSTOMER"]
     points: list[tuple[float, float]] = Field(description="`[lat, lng]` pairs, start to end")
     distance_m: int
     by_road: bool = Field(description="False for a straight line, when no road route is known")
+    turns: list[RouteTurn] = Field(description="What to do on the way, in order")
 
 
 class RouteResponse(BaseModel):
@@ -88,7 +97,7 @@ def get_route(order_id: uuid.UUID, principal: CurrentUser) -> RouteResponse:
     for to, stop in stops:
         if stop != at:
             leg = roads.leg(at, stop)
-            legs.append(RouteLeg(to=to, **vars(leg)))
+            legs.append(RouteLeg.model_validate({"to": to, **asdict(leg)}))
         at = stop
     return RouteResponse(legs=legs)
 

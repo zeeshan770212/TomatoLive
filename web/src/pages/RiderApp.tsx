@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router";
 import { api, type Dashboard, type Me, type Order, type Point, usePages, usePoll } from "../api";
 import { type Line, LiveMap, type Pin } from "../LiveMap";
-import { useRoute } from "../route";
-import { Action, dayAndTime, dishText, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
+import { type Turn, useRoute, type Way } from "../route";
+import { Action, dayAndTime, dishText, Icon, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
 
@@ -89,14 +89,25 @@ function Deliveries() {
   );
 }
 
+type Fix = Point & { heading?: number; accuracy?: number; speed?: number };
+
+/** A phone knows its direction only while moving; otherwise work it out from the last two places. */
+function facing(p: GeolocationCoordinates, before: Fix | null): number | undefined {
+  if (p.heading !== null && Number.isFinite(p.heading) && (p.speed ?? 0) > 1) return p.heading % 360;
+  const here = { lat: p.latitude, lng: p.longitude };
+  if (!before || metres(before, here) < 8) return before?.heading;
+  const east = (here.lng - before.lng) * Math.cos((here.lat * Math.PI) / 180);
+  return ((Math.atan2(east, here.lat - before.lat) * 180) / Math.PI + 360) % 360;
+}
+
 function Ride({ id }: { id: string }) {
   const { data, error, reload } = usePoll<Dashboard>("RIDER", `/riders/${id}/dashboard`, 1500);
   // Survives a reload, so a rider with an order does not silently disappear from the map.
   const [on, setOn] = useState(() => localStorage.getItem(ONLINE) === id);
-  const [here, setHere] = useState<Point | null>(null);
+  const [here, setHere] = useState<Fix | null>(null);
   const [gpsError, setGpsError] = useState("");
   const [skew, setSkew] = useState(0); // server clock minus this device's
-  const position = useRef<Point | null>(null);
+  const position = useRef<Fix | null>(null);
   const orders = data?.orders ?? [];
   const stop = nextStop(orders, here);
 
@@ -108,11 +119,10 @@ function Ride({ id }: { id: string }) {
   }, [data]);
 
   const send = useCallback(
-    async (point: Point) => {
-      position.current = point;
-      setHere(point);
+    async (at: Fix) => {
+      const body = { lat: at.lat, lng: at.lng, accuracy_m: at.accuracy, heading_deg: at.heading, speed_mps: at.speed };
       try {
-        await api("RIDER", `/riders/${id}/location`, { body: { lat: point.lat, lng: point.lng } });
+        await api("RIDER", `/riders/${id}/location`, { body });
         setGpsError("");
       } catch (e) {
         setGpsError((e as Error).message);
@@ -126,7 +136,11 @@ function Ride({ id }: { id: string }) {
     let last = 0;
     const watch = navigator.geolocation.watchPosition(
       (p) => {
-        position.current = { lat: p.coords.latitude, lng: p.coords.longitude };
+        const { latitude: lat, longitude: lng, accuracy, speed } = p.coords;
+        const heading = facing(p.coords, position.current);
+        // The arrow turns only once the rider has really moved, or standing still would spin it.
+        position.current = { lat, lng, heading, accuracy: accuracy || undefined, speed: speed === null || speed > 100 ? undefined : speed };
+        setHere(position.current); // the server hears every 5 seconds; the rider's own map, every time
         if (Date.now() - last > PING_MS - 500) {
           last = Date.now();
           void send(position.current);
@@ -198,7 +212,7 @@ function Ride({ id }: { id: string }) {
   }, [on]);
 
   const pins: Pin[] = [];
-  if (here) pins.push({ id: "me", kind: "rider", label: "You", ...here });
+  if (here) pins.push({ id: "me", kind: "rider", label: "You", lat: here.lat, lng: here.lng, heading: on ? here.heading : undefined });
   if (offer) {
     pins.push({ id: `${offer.offer_id}p`, kind: "restaurant", label: offer.pickup.name, lat: offer.pickup.lat, lng: offer.pickup.lng });
     pins.push({ id: `${offer.offer_id}d`, kind: "home", ...offer.dropoff });
@@ -221,7 +235,9 @@ function Ride({ id }: { id: string }) {
 
   return (
     <main className="ride">
-      <LiveMap label="Your route" pins={pins} lines={lines} keep={keep} />
+      <LiveMap label="Your route" pins={pins} lines={lines} keep={keep} follow={on && here && stop && !offer ? "me" : undefined}>
+        {on && here && stop && !offer && <Guide way={way} to={stop.order.status === "READY" ? stop.order.restaurant.name : "the customer"} near={metres(here, stop.to) < 40} />}
+      </LiveMap>
       <section className="sheet">
         <div className="shift">
           <div>
@@ -233,6 +249,9 @@ function Ride({ id }: { id: string }) {
           </Action>
         </div>
         <Problem>{gpsError || error}</Problem>
+        {on && (here?.accuracy ?? 0) > 250 && (
+          <p className="notice">Your GPS is weak: it's only right to within {km(here!.accuracy!)}. Go outside or turn on precise location.</p>
+        )}
 
         {on &&
           data?.offers.map((o) => (
@@ -269,7 +288,7 @@ function Ride({ id }: { id: string }) {
               {left !== null && <b className="left">{here && to && metres(here, to) < 40 ? "Here" : km(left)}</b>}
               {to && (
                 <a className="secondary" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}&travelmode=two-wheeler`}>
-                  Directions
+                  Open in Google Maps
                 </a>
               )}
               <Action
@@ -286,6 +305,67 @@ function Ride({ id }: { id: string }) {
 
       </section>
     </main>
+  );
+}
+
+const ORDINAL = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
+const SAY: Record<Turn["turn"], string> = {
+  STRAIGHT: "Go straight",
+  SLIGHT_LEFT: "Keep left",
+  LEFT: "Turn left",
+  SHARP_LEFT: "Turn sharp left",
+  SLIGHT_RIGHT: "Keep right",
+  RIGHT: "Turn right",
+  SHARP_RIGHT: "Turn sharp right",
+  UTURN: "Make a U-turn",
+  ROUNDABOUT: "Go round the roundabout",
+};
+const say = (t: Turn) =>
+  (t.turn === "ROUNDABOUT" && t.exit ? `Take the ${ORDINAL[t.exit] ?? `${t.exit}th`} exit from the roundabout` : SAY[t.turn]) +
+  (t.road ? ` onto ${t.road}` : "");
+
+const ARROWS = {
+  STRAIGHT: "M12 20V4m-6 6 6-6 6 6",
+  SLIGHT: "M16 20v-6L7 5m0 7V5h7",
+  TURN: "M17 20v-8a3 3 0 0 0-3-3H5m5-5L5 9l5 5",
+  SHARP: "M17 20V5L6 16m0-8v8h8",
+  UTURN: "M18 20V9a5 5 0 0 0-10 0v9m-4-4 4 4 4-4",
+  ROUNDABOUT: "M12 21v-4a4 4 0 1 1 0-8 4 4 0 0 1 0 8M12 9V3M9 6l3-3 3 3",
+};
+function TurnArrow({ turn }: { turn: Turn["turn"] }) {
+  const right = turn.endsWith("RIGHT");
+  const shape = turn.startsWith("SLIGHT") ? "SLIGHT" : turn.startsWith("SHARP") ? "SHARP" : turn === "LEFT" || right ? "TURN" : turn;
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={right ? { transform: "scaleX(-1)" } : undefined}>
+      <path d={ARROWS[shape as keyof typeof ARROWS]} />
+    </svg>
+  );
+}
+
+/** What to do next, over the map, large enough to read at a glance. */
+function Guide({ way, to, near }: { way: Way; to: string; near: boolean }) {
+  const [next, after] = way.turns;
+  if (near) return <div className="guide"><Icon name="pin" size={40} /><p><b>You're here</b>{to}</p></div>;
+  if (way.lost) return <div className="guide"><Icon name="map" size={40} /><p><b>Off the route</b>Finding a new way…</p></div>;
+  if (way.metres === null) return null; // no road route, so there is nothing true to say
+  if (!next)
+    return (
+      <div className="guide">
+        <TurnArrow turn="STRAIGHT" />
+        <p>
+          <b>{km(way.metres)}</b>Straight on to {to}
+        </p>
+      </div>
+    );
+  return (
+    <div className="guide">
+      <TurnArrow turn={next.turn} />
+      <p>
+        <b>{next.metres < 15 ? "Now" : km(next.metres)}</b>
+        <span aria-live="polite">{say(next)}</span>
+        {after && after.metres - next.metres < 150 && <small>Then {say(after).replace(/^./, (c) => c.toLowerCase())}</small>}
+      </p>
+    </div>
   );
 }
 

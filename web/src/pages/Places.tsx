@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { type Address, api, CITY, type Point } from "../api";
-import { LiveMap } from "../LiveMap";
+import { type Address, api, type Point } from "../api";
+import { fullAddress, locate, placeAt, PlaceSearch, Spot } from "../places";
 import { type Place, saveAddress, useStore } from "../store";
 import { Action, Dialog, Form, Icon, metres } from "../ui";
 
@@ -15,15 +15,6 @@ const AREAS: [string, number, number][] = [
   ["Uppal", 17.4058, 78.5591],
 ];
 
-const locate = () =>
-  new Promise<Point>((done, fail) =>
-    navigator.geolocation.getCurrentPosition(
-      (p) => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => fail(new Error("Your location isn't available. Choose an area instead.")),
-      { enableHighAccuracy: true, timeout: 10_000 },
-    ),
-  );
-
 function nearestArea(p: Point): string | null {
   const [name, away] = AREAS.map(([n, lat, lng]) => [n, metres(p, { lat, lng })] as const).sort((a, b) => a[1] - b[1])[0]!;
   return away < 6000 ? name : null;
@@ -32,45 +23,57 @@ function nearestArea(p: Point): string | null {
 /** For browsing, an area is enough. The exact address is asked for at checkout. */
 export function PlacePicker() {
   const { addresses, place, setPlace, setPicking } = useStore();
-  const [q, setQ] = useState("");
+  const [typed, setTyped] = useState("");
   const choose = (p: Place) => {
     setPlace(p);
     setPicking(false);
   };
-  const found = AREAS.filter(([name]) => name.toLowerCase().includes(q.trim().toLowerCase()));
+  const words = typed.trim().toLowerCase();
+  const areas = AREAS.filter(([name]) => name.toLowerCase().includes(words));
   return (
     <Dialog title="Where should we deliver?" onClose={() => setPicking(false)}>
+      <PlaceSearch
+        role="CUSTOMER"
+        near={place}
+        onTyped={setTyped}
+        choose={(p) => choose({ label: p.name, address: p.address, lat: p.lat, lng: p.lng })}
+      />
       <Action
         className="secondary wide"
         run={async () => {
           const here = await locate();
+          const found = await placeAt("CUSTOMER", here);
           const area = nearestArea(here);
-          if (!area) throw new Error("You seem to be outside Hyderabad, where we deliver. Choose an area instead.");
-          choose({ ...here, label: "Current location", address: `Near ${area}` });
+          choose({
+            lat: here.lat,
+            lng: here.lng,
+            label: found?.name ?? (area ? `Near ${area}` : "Current location"),
+            address: found?.address ?? "Your current location",
+          });
         }}
       >
         <Icon name="pin" /> Use my current location
       </Action>
-      {!!addresses?.length && (
+      {!words && !!addresses?.length && (
         <>
           <h3>Saved addresses</h3>
           <AddressChoices list={addresses} chosen={place?.id} choose={choose} />
         </>
       )}
-      <label>
-        Find your area
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Banjara Hills, Gachibowli…" />
-      </label>
-      <ul className="areas">
-        {found.map(([name, lat, lng]) => (
-          <li key={name}>
-            <button className="chip" aria-current={!place?.id && place?.label === name} onClick={() => choose({ label: name, address: "Hyderabad", lat, lng })}>
-              {name}
-            </button>
-          </li>
-        ))}
-        {!found.length && <li>We don't know that area. Try one close to it.</li>}
-      </ul>
+      {!!areas.length && (
+        <>
+          <h3>Areas in Hyderabad</h3>
+          <ul className="areas">
+            {areas.map(([name, lat, lng]) => (
+              <li key={name}>
+                <button className="chip" aria-current={!place?.id && place?.label === name} onClick={() => choose({ label: name, address: "Hyderabad", lat, lng })}>
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </Dialog>
   );
 }
@@ -112,39 +115,47 @@ export function AddressChoices({
 export function AddressDialog({ start, onSaved, onClose }: { start: Address | null; onSaved: (a: Address) => Promise<void>; onClose: () => void }) {
   const { place } = useStore();
   const [point, setPoint] = useState<Point | null>(start ?? place);
-  const [fit, setFit] = useState(0);
+  const [area, setArea] = useState("");
   return (
     <Dialog title={start ? "Change address" : "Add an address"} onClose={onClose}>
       <Form
         submit="Save address"
-        run={async (v) => {
-          if (!point) throw new Error("Tap the map to show the rider where to come.");
-          await onSaved(await saveAddress({ ...v, lat: point.lat, lng: point.lng }, start?.id));
+        run={async ({ label, address, door, street, landmark }) => {
+          if (!point) throw new Error("Search for your address, or move the map to your building.");
+          const text = start ? address : fullAddress(door, street, landmark);
+          await onSaved(await saveAddress({ label, address: text, lat: point.lat, lng: point.lng }, start?.id));
         }}
       >
-        <div>
-          <LiveMap
-            label="Delivery location"
-            centre={place ?? CITY}
-            pins={point ? [{ id: "home", kind: "home", lat: point.lat, lng: point.lng }] : []}
-            fitKey={String(fit)}
-            onPick={setPoint}
-          />
-          <p className="hint">Tap your building on the map. That's where the rider will come.</p>
-        </div>
-        <Action
-          className="link"
-          run={async () => {
-            setPoint(await locate());
-            setFit(fit + 1);
-          }}
-        >
-          Use my current location
-        </Action>
-        <label>
-          Full address
-          <input name="address" defaultValue={start?.address} placeholder="Flat, building, street, landmark" maxLength={500} required />
-        </label>
+        <Spot
+          role="CUSTOMER"
+          label="Delivery location"
+          hint="Move the map until the pin is on your building. That's where the rider will come."
+          point={point}
+          setPoint={setPoint}
+          setArea={setArea}
+        />
+        {start ? (
+          <label>
+            Full address
+            <input name="address" defaultValue={start.address} maxLength={500} required />
+            {area && !start.address.includes(area) && <small>The pin is at {area}. Check that the address matches.</small>}
+          </label>
+        ) : (
+          <>
+            <label>
+              Flat, floor, and building
+              <input name="door" placeholder="Flat 302, 3rd floor, Sai Residency" maxLength={120} autoComplete="address-line1" required />
+            </label>
+            <label>
+              Street and area
+              <input name="street" value={area} onChange={(e) => setArea(e.target.value)} maxLength={260} autoComplete="address-line2" required />
+            </label>
+            <label>
+              Landmark, if it helps
+              <input name="landmark" placeholder="Opposite the water tank" maxLength={100} />
+            </label>
+          </>
+        )}
         <label>
           Save as
           <input name="label" defaultValue={start?.label ?? "Home"} maxLength={40} required />
