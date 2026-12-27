@@ -244,6 +244,8 @@ Goal: create a reproducible Python project and a minimal application that can be
 - Stack traces and secrets are never returned to clients.
 - Logs include request/task correlation and process/service identity.
 
+**Maps status (2026-12-27): built, tested locally.** Rider and customer maps draw the route along roads, stay on the rider, and can be zoomed and re-centred. Restaurants see a countdown to the rider's arrival. 614 tests pass. One delivery was followed on all three screens at once, including a wrong turn, using the public OSRM demo server.
+
 **Waiting orders status (2026-12-27): built, tested locally.** Restaurants can decline an order and promise a preparation time, orders that wait too long are cancelled (Document 03, Section 8.8), and long lists come in pages. 603 tests pass on macOS and Linux, including acceptances racing the timeout. In a run of 300 orders in 2 minutes with 100 riders, all 300 were delivered, none was timed out, and none went to two riders. The screens were checked by hand.
 
 **Accounts and roles status (2026-12-25): built, tested locally.** [Document 11](11-accounts-and-roles.md) is implemented, which also completes IMP-048 except for its 300-order run. 507 tests pass on macOS and Linux. One of them calls every route as every wrong role and without a token, from the generated route list. Eighteen deliberate bugs were planted, such as reusable codes and tolerated stolen tokens; 17 were caught, and a strengthened test catches the last. In a browser, a customer, a restaurant, and a rider signed up separately, staff approved the last two, and one order went from basket to delivered between them. The screens have no automated tests.

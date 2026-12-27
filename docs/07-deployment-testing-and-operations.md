@@ -303,6 +303,7 @@ The following are the initial configuration contract. Values are defaults for lo
 | `ETA_MIN_MINUTES` | `1` | No | Lower bound on displayed ETA |
 | `ETA_MAX_MINUTES` | `180` | No | Upper bound on displayed ETA |
 | `ETA_MIN_RECALC_INTERVAL_SECONDS` | `0` | No | Optional ETA throttle; `0` recalculates on every ping |
+| `ROUTING_URL` | Empty | No | An OSRM server for routes along roads; empty draws straight lines. It receives positions, never names |
 | `SSE_HEARTBEAT_INTERVAL_SECONDS` | `15` | No | SSE keepalive interval |
 | `SSE_CLIENT_BUFFER_MAX_EVENTS` | `100` | No | Per-client event buffer |
 | `SSE_MAX_CONNECTIONS_PER_PROCESS` | `1000` | No | Initial guardrail to validate under load |

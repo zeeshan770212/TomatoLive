@@ -61,10 +61,10 @@ export function RestaurantApp() {
           index
           element={
             me &&
-            (trading ? (
+            (trading && id ? (
               <>
                 {page.data && <Checklist page={page.data} />}
-                <Rail orders={orders} usual={page.data?.preparation_minutes ?? 20} error={active.error} reload={active.reload} />
+                <Rail id={id} orders={orders} usual={page.data?.preparation_minutes ?? 20} error={active.error} reload={active.reload} />
               </>
             ) : (
               <Apply me={me} onSent={reload} />
@@ -124,10 +124,13 @@ function Checklist({ page }: { page: Restaurant }) {
   ) : null;
 }
 
-type RailProps = { orders: Order[]; usual: number; error: string | null; reload: () => Promise<void> };
+type Arrival = { order_id: string; arrives_in_seconds: number | null; is_here: boolean; collects_elsewhere_first: boolean };
+type RailProps = { id: string; orders: Order[]; usual: number; error: string | null; reload: () => Promise<void> };
 
-function Rail({ orders, usual, error, reload }: RailProps) {
+function Rail({ id, orders, usual, error, reload }: RailProps) {
   const now = useNow();
+  const waiting = orders.some((o) => o.status === "READY" && o.rider_id);
+  const riders = usePoll<{ arrivals: Arrival[] }>("RESTAURANT", waiting ? `/restaurants/${id}/arrivals` : null, 5000);
   const [refusing, setRefusing] = useState<Order | null>(null);
   const move = (id: string, status: string, extra?: { reason?: string; preparation_minutes?: number }) => async () => {
     await api("RESTAURANT", `/orders/${id}/status`, { body: { status, ...extra } });
@@ -178,9 +181,12 @@ function Rail({ orders, usual, error, reload }: RailProps) {
                 </p>
               )}
               {o.status === "ACCEPTED" && <Action run={move(o.id, "READY")}>Food is ready</Action>}
-              {o.status === "READY" && (
-                <p className="wait">{o.rider_id ? `${o.rider_name ?? "A rider"} is on the way` : "Finding the nearest rider"}</p>
-              )}
+              {o.status === "READY" &&
+                (o.rider_id ? (
+                  <Coming name={o.rider_name ?? "The rider"} arrival={riders.data?.arrivals.find((a) => a.order_id === o.id)} />
+                ) : (
+                  <p className="wait">Finding the nearest rider</p>
+                ))}
               {o.status !== "PICKED_UP" && (
                 <button className="quiet danger" onClick={() => setRefusing(o)}>
                   {o.status === "PLACED" ? "Decline" : "Cancel"}
@@ -198,6 +204,28 @@ function Rail({ orders, usual, error, reload }: RailProps) {
         />
       )}
     </main>
+  );
+}
+
+/** Counts down between reports of where the rider is. */
+function Coming({ name, arrival }: { name: string; arrival?: Arrival }) {
+  const now = useNow();
+  const [due, setDue] = useState(0);
+  const seconds = arrival?.arrives_in_seconds ?? null;
+  useEffect(() => {
+    if (seconds !== null) setDue(Date.now() + seconds * 1000);
+  }, [arrival]);
+  if (!arrival) return <p className="wait">{name} is on the way</p>;
+  if (arrival.is_here) return <p className="wait here">{name} is here</p>;
+  if (seconds === null) return <p className="overdue">{name} is on the way, but their signal dropped</p>;
+  const left = Math.max(0, Math.ceil((Math.max(due, 0) - now) / 1000));
+  return (
+    <div className="coming">
+      <b role="timer" aria-label={`${name} arrives in about ${Math.ceil(seconds / 60)} minutes`}>
+        {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Any moment"}
+      </b>
+      <span>until {name} arrives{arrival.collects_elsewhere_first && ", after another pickup"}</span>
+    </div>
   );
 }
 

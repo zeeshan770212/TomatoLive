@@ -273,7 +273,11 @@ dialog .map { height: 240px; border-radius: 12px; }
 .pin svg { position: absolute; inset: 5px; width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .pin.restaurant { background: #c77800; }
 .pin.rider { background: var(--tomato); transition: transform 2s linear; }
-.leaflet-zoom-anim .pin.rider { transition: none; }
+.leaflet-zoom-anim .pin.rider, .still .pin.rider { transition: none; }
+.map { position: relative; }
+.map > [role="region"] { position: absolute; inset: 0; border-radius: inherit; font: inherit; }
+.map-buttons { position: absolute; z-index: 1000; top: 0.9rem; right: 0.9rem; display: grid; gap: 0.5rem; }
+.map-buttons button { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font-size: 1.4rem; line-height: 1; box-shadow: 0 2px 8px #221a1722; }
 .route { stroke: var(--ink); stroke-linecap: round; }
 .map .leaflet-tooltip { font: 600 0.88rem "Figtree Variable", sans-serif; color: var(--ink); border: 0; }
 
@@ -488,3 +492,7 @@ td { padding: 0.65rem 0.6rem; border-top: 1px solid var(--line); vertical-align:
 .reasons label { display: flex; align-items: center; gap: 0.6rem; }
 .reasons input { width: auto; }
 td small { display: block; color: var(--soft); }
+
+.coming { display: grid; color: var(--veg); }
+.coming b { font-size: 1.7rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.wait.here { background: #e5f2e6; padding: 0.45rem 0.7rem; border-radius: 8px; }

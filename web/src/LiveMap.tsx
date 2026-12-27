@@ -1,7 +1,8 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CITY, type Point } from "./api";
+import { Icon } from "./ui";
 
 export type Pin = Point & {
   id: string;
@@ -16,9 +17,14 @@ const ICONS = {
   rider: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17h6l3-7h-4M15 10l3 7M14 6h3"/>',
 };
 
+/** Solid along known roads, dashed for a straight line. A later stretch is drawn fainter. */
+export type Line = { points: Point[]; solid?: boolean; later?: boolean };
+
 type Props = {
   pins: Pin[];
-  line?: Point[];
+  lines?: Line[];
+  /** Pins to keep in view as they move, until the user moves the map. Adds the map buttons. */
+  keep?: string[];
   onPick?: (point: Point) => void;
   /** Where to look while there are no pins. */
   centre?: Point;
@@ -27,11 +33,13 @@ type Props = {
   label: string;
 };
 
-export function LiveMap({ pins, line, onPick, centre = CITY, fitKey, label }: Props) {
+export function LiveMap({ pins, lines = [], keep, onPick, centre = CITY, fitKey, label }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
-  const route = useRef<L.Polyline | null>(null);
+  const routes = useRef<L.Polyline[]>([]);
+  const fitting = useRef(false);
+  const [moved, setMoved] = useState(false); // by the user, so the map must not move by itself
   const pick = useRef(onPick);
   pick.current = onPick;
 
@@ -42,6 +50,9 @@ export function LiveMap({ pins, line, onPick, centre = CITY, fitKey, label }: Pr
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(m);
     m.setView(centre, 14);
+    const user = () => fitting.current || setMoved(true);
+    m.on("dragstart", user);
+    m.on("zoomstart", user);
     m.on("click", (e) => pick.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
     map.current = m;
     const resize = new ResizeObserver(() => m.invalidateSize());
@@ -51,7 +62,7 @@ export function LiveMap({ pins, line, onPick, centre = CITY, fitKey, label }: Pr
       m.remove();
       map.current = null;
       markers.current.clear();
-      route.current = null;
+      routes.current = [];
     };
   }, []);
 
@@ -85,26 +96,74 @@ export function LiveMap({ pins, line, onPick, centre = CITY, fitKey, label }: Pr
         marker.remove();
         markers.current.delete(id);
       }
-    if (line && line.length > 1) {
-      route.current ??= L.polyline([], { className: "route", weight: 4, dashArray: "2 9" }).addTo(m);
-      route.current.setLatLngs(line);
-    } else {
-      route.current?.remove();
-      route.current = null;
-    }
+    while (routes.current.length > lines.length) routes.current.pop()!.remove();
+    lines.forEach(({ points, solid, later }, n) => {
+      const drawn = (routes.current[n] ??= L.polyline([], { className: "route", interactive: false }).addTo(m));
+      drawn.setLatLngs(points);
+      drawn.setStyle({ weight: solid ? 5 : 4, dashArray: solid ? "" : "2 9", opacity: later ? 0.4 : 1 });
+    });
   });
+
+  const fit = useCallback((shown: Point[]) => {
+    const m = map.current!;
+    fitting.current = true;
+    // Markers glide between pings, but must not glide when the map itself jumps.
+    box.current!.classList.add("still");
+    m.fitBounds(L.latLngBounds(shown.map((p) => [p.lat, p.lng])), { padding: [56, 56], maxZoom: 17, animate: false });
+    if (shown.length === 1) m.setZoom(16, { animate: false });
+    fitting.current = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => box.current?.classList.remove("still")));
+  }, []);
 
   const key = fitKey ?? pins.map((p) => p.id).join();
   useEffect(() => {
-    if (!pins.length) return;
-    map.current!.fitBounds(L.latLngBounds(pins.map((p) => [p.lat, p.lng])), {
-      padding: [56, 56],
-      maxZoom: 16,
-      animate: false,
-    });
-    if (pins.length === 1) map.current!.setZoom(16, { animate: false });
+    if (pins.length && !keep) fit(pins);
     // Only when the set of pins changes, so a moving rider does not fight the user's panning.
   }, [key]);
 
-  return <div ref={box} className="map" role="region" aria-label={label} />;
+  const kept = keep ? pins.filter((p) => keep.includes(p.id)) : [];
+  const where = kept.map((p) => `${p.id}${p.lat},${p.lng}`).join();
+  const aim = kept.map((p) => p.id).join();
+  const aimed = useRef("");
+  useEffect(() => {
+    if (!kept.length || moved) return;
+    const m = map.current!;
+    const bounds = L.latLngBounds(kept.map((p) => [p.lat, p.lng]));
+    const zoom = Math.min(17, m.getBoundsZoom(bounds, false, L.point(112, 112)));
+    const lost = !m.getBounds().pad(-0.12).contains(bounds);
+    if (aimed.current !== aim || lost || (kept.length > 1 && zoom > m.getZoom())) fit(kept);
+    aimed.current = aim;
+  }, [where, moved]);
+
+  const zoom = (by: number) => {
+    setMoved(true);
+    map.current!.setZoom(map.current!.getZoom() + by);
+  };
+  return (
+    <div className="map">
+      <div ref={box} role="region" aria-label={label} />
+      {keep && (
+        <div className="map-buttons">
+          <button type="button" aria-label="Zoom in" onClick={() => zoom(1)}>
+            +
+          </button>
+          <button type="button" aria-label="Zoom out" onClick={() => zoom(-1)}>
+            −
+          </button>
+          {moved && (
+            <button
+              type="button"
+              aria-label="Centre the map"
+              onClick={() => {
+                aimed.current = "";
+                setMoved(false);
+              }}
+            >
+              <Icon name="pin" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

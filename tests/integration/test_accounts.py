@@ -787,6 +787,8 @@ ALLOWED: dict[tuple[str, str], set[str]] = {
     ("GET", "/api/orders/{order_id}"): STAFF,
     ("POST", "/api/orders/{order_id}/status"): MANAGERS,
     ("GET", "/api/orders/{order_id}/track"): STAFF,
+    ("GET", "/api/orders/{order_id}/route"): STAFF,
+    ("GET", "/api/restaurants/{restaurant_id}/arrivals"): set(),
     ("POST", "/api/payments/checkout"): set(),
     ("POST", "/api/riders/{rider_id}/location"): set(),
     ("GET", "/api/riders/{rider_id}/offers"): set(),

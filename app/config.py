@@ -93,6 +93,7 @@ class Settings(BaseSettings):
     eta_min_minutes: int = Field(1, ge=0)
     eta_max_minutes: int = Field(180, ge=1)
     eta_min_recalc_interval_seconds: int = Field(0, ge=0)
+    routing_url: str = Field("", pattern=r"^(https?://\S+)?$")
 
     sse_heartbeat_interval_seconds: int = Field(15, ge=1)
     sse_client_buffer_max_events: int = Field(100, ge=1)

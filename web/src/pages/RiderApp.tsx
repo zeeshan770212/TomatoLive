@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router";
 import { api, type Dashboard, type Me, type Order, type Point, usePages, usePoll } from "../api";
-import { LiveMap, type Pin } from "../LiveMap";
+import { type Line, LiveMap, type Pin } from "../LiveMap";
+import { useRoute } from "../route";
 import { Action, dayAndTime, dishText, km, metres, More, Pill, Problem, rupees, Shell, shortId, useTitle } from "../ui";
 import { Account } from "./Account";
 import { Apply } from "./Apply";
@@ -174,6 +175,27 @@ function Ride({ id }: { id: string }) {
   );
 
   const offer = data?.offers[0];
+  const way = useRoute("RIDER", stop?.order.id ?? null, stop?.order.status ?? null, here);
+
+  // A phone that goes to sleep stops sending its position, and the rider would go offline.
+  useEffect(() => {
+    if (!on || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | undefined;
+    let over = false;
+    const hold = async () => {
+      if (document.visibilityState !== "visible") return;
+      const got = await navigator.wakeLock.request("screen").catch(() => undefined);
+      if (over) void got?.release();
+      else lock = got;
+    };
+    void hold();
+    document.addEventListener("visibilitychange", hold);
+    return () => {
+      over = true;
+      document.removeEventListener("visibilitychange", hold);
+      void lock?.release();
+    };
+  }, [on]);
 
   const pins: Pin[] = [];
   if (here) pins.push({ id: "me", kind: "rider", label: "You", ...here });
@@ -186,15 +208,20 @@ function Ride({ id }: { id: string }) {
       pins.push({ id: `${o.id}p`, kind: "restaurant", label: o.restaurant.name, lat: o.restaurant.lat, lng: o.restaurant.lng });
     if (o.delivery_address) pins.push({ id: `${o.id}d`, kind: "home", lat: o.delivery_address.lat, lng: o.delivery_address.lng });
   }
-  const line = offer
-    ? [...(here ? [here] : []), offer.pickup, offer.dropoff]
-    : here && stop
-      ? [here, stop.to]
-      : undefined;
+  const lines: Line[] = offer
+    ? [{ points: [...(here ? [here] : []), offer.pickup, offer.dropoff] }]
+    : way.lines.length
+      ? way.lines
+      : here && stop
+        ? [{ points: [here, stop.to] }]
+        : [];
+  const keep = offer
+    ? pins.filter((p) => p.id === "me" || p.id.startsWith(offer.offer_id)).map((p) => p.id)
+    : ["me", ...(stop ? [`${stop.order.id}${stop.order.status === "READY" ? "p" : "d"}`] : [])];
 
   return (
     <main className="ride">
-      <LiveMap label="Your route" pins={pins} line={line} />
+      <LiveMap label="Your route" pins={pins} lines={lines} keep={keep} />
       <section className="sheet">
         <div className="shift">
           <div>
@@ -226,8 +253,10 @@ function Ride({ id }: { id: string }) {
         {orders.map((o) => {
           const pickup = o.status === "READY";
           const to: Point | null = pickup ? o.restaurant : o.delivery_address;
+          const next = stop?.order.id === o.id;
+          const left = here && to ? ((next && way.metres) || metres(here, to)) : null;
           return (
-            <article key={o.id} className={`job${stop?.order.id === o.id ? " next" : ""}`}>
+            <article key={o.id} className={`job${next ? " next" : ""}`}>
               <div>
                 <h2>{pickup ? `Collect from ${o.restaurant.name}` : `Deliver to ${o.delivery_address?.address}`}</h2>
                 <p>
@@ -237,7 +266,7 @@ function Ride({ id }: { id: string }) {
                 {pickup && <p>{o.restaurant.address}</p>}
                 {!pickup && o.customer_note && <p className="note">{o.customer_note}</p>}
               </div>
-              {here && to && <b className="left">{metres(here, to) < 40 ? "Here" : km(metres(here, to))}</b>}
+              {left !== null && <b className="left">{here && to && metres(here, to) < 40 ? "Here" : km(left)}</b>}
               {to && (
                 <a className="secondary" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}&travelmode=two-wheeler`}>
                   Directions

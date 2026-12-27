@@ -57,7 +57,7 @@ manage the team and read the audit log. Details are in
 | Page | For |
 |---|---|
 | `/`, `/restaurants`, `/checkout`, `/orders`, `/account` | Customers: find food by area, dish, or cuisine, choose sizes and add-ons, use a coupon, see the full bill, order, follow the rider on a map, order again, ask AI support |
-| `/restaurant` | Accept orders with a preparation time or decline them, and mark them ready; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
+| `/restaurant` | Accept orders with a preparation time or decline them, mark them ready, and see when the rider arrives; edit the menu, sizes and add-ons, photos, cuisines, and opening hours; pause orders |
 | `/rider` | Go online, accept offers, get directions, pick up and deliver |
 | `/ops` | Every rider and order on one map, which orders are late and why, cancelling a stuck order, approvals, customers, coupons, team, audit log |
 
@@ -132,6 +132,12 @@ curl -N $API/api/orders/$ORDER_ID/track -H "$CUSTOMER"
 The stream closes after `DELIVERED` or `CANCELLED`. After any other disconnect, reconnect and the new
 `snapshot` has the current state. Browsers' `EventSource` cannot send the `Authorization` header, so
 use `fetch` and read the response body as a stream.
+
+Maps show straight dashed lines until `ROUTING_URL` in `.env` names an
+[OSRM](https://project-osrm.org) server; then routes follow roads. That server is sent the positions of
+riders, restaurants, and customers, without names. The public demo server
+(`https://router.project-osrm.org`) is fine for a trial, but real customers need your own.
+Background tiles come from OpenStreetMap's public servers, which are also only for light use.
 
 The ETA is approximate: straight-line distance times 1.3, at 20 km/h. Before pickup it includes the
 trip to the restaurant and 3 minutes of handling. It is `null` when the rider's position is unknown.

@@ -195,6 +195,8 @@ The assignment does not prescribe sign-in paths. Customers, restaurants, riders,
 | `POST` | `/api/payments/checkout` | Mock payment page; absent when `APP_ENV=production` |
 | `GET` | `/api/riders/{id}/dashboard` | Offers with details, and current orders |
 | `PATCH` | `/api/riders/{id}` | Start or stop receiving offers |
+| `GET` | `/api/orders/{id}/route` | What is left of the journey, for drawing on a map: from the rider to the restaurant and the customer. Not for restaurants |
+| `GET` | `/api/restaurants/{id}/arrivals` | When the riders collecting its `READY` orders arrive; the restaurant itself only |
 | `GET` | `/api/operations/overview` | Counts, online riders, active orders; staff only |
 
 Every successful sign-in returns this, and sets the refresh token in an `HttpOnly` cookie:

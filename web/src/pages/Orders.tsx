@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type Order, type Status, usePages, usePoll, useTracking } from "../api";
 import { Photo } from "../art";
 import { LiveMap, type Pin } from "../LiveMap";
+import { useRoute } from "../route";
 import type { Line } from "../basket";
 import { useStore } from "../store";
 import { Action, at, BillRows, clock, dayAndTime, dishText, Icon, More, Pill, Problem, rupees, shortId, useNow, useTitle } from "../ui";
@@ -86,6 +87,7 @@ export function OrderPage() {
   // The stream says that something changed; the order has the times and names.
   const riderKnown = track.rider !== null;
   useEffect(() => void reload(), [track.status, riderKnown, reload]);
+  const way = useRoute("CUSTOMER", order ? id : null, track.status ?? order?.status ?? null, track.rider);
   if (!order)
     return (
       <main className="band results">
@@ -106,9 +108,8 @@ export function OrderPage() {
       ? [{ id: "rider", kind: "rider" as const, label: order.rider_name ?? "Your rider", faded: rider.stale, ...at(rider) }]
       : []),
   ];
-  const line = finished
-    ? undefined
-    : [...(rider ? [at(rider)] : []), ...(status === "PICKED_UP" && rider ? [] : [at(order.restaurant)]), at(home)];
+  // Once a rider is moving, look at the stretch they are on; before that, at the whole journey.
+  const keep = rider ? ["rider", status === "PICKED_UP" ? "home" : "restaurant"] : ["restaurant", "home"];
   const headline = unpaid
     ? "Pay to send it to the kitchen"
     : status === "READY" && (rider || order.rider_id)
@@ -117,7 +118,7 @@ export function OrderPage() {
 
   return (
     <main className="follow">
-      <LiveMap label="Your order on the map" pins={pins} line={line} />
+      <LiveMap label="Your order on the map" pins={pins} lines={way.lines} keep={keep} />
       <section className="sheet">
         <Link to="/orders" className="soft">
           Your orders

@@ -1132,6 +1132,14 @@ Use the simulator and a dedicated location load test. Test at least:
 
 Record p50/p95/p99 write latency, Redis CPU/network, API CPU/memory, event fan-out latency, active SSE connections, dropped events and recovery time. Do not claim a throughput target as achieved until the benchmark is run and reported.
 
+## 20a. Maps and arrival times
+
+- **Routes:** with `ROUTING_URL` set, routes follow roads. Answers are kept in Redis for a day, and positions are rounded to 11 metres so that nearby requests share one. If the server fails it is left alone for 30 seconds, and routes are straight lines meanwhile.
+- **Asking rarely:** the page shortens the route itself as the rider moves. It asks for a new one only when the order's status changes or the rider is more than 80 metres off the route.
+- **Privacy:** the routing server receives positions, never names or order IDs. Restaurants cannot request a route, because it ends at the customer's door.
+- **Restaurants get a timer, not a map:** `/api/restaurants/{id}/arrivals` estimates each rider's arrival. If the rider has a nearer pickup first, that detour and its handling time are included.
+- The ETA still uses straight-line distance (Section 15), so that it never depends on another service.
+
 ## 21. Configuration
 
 Initial configuration set:
